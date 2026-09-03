@@ -1,0 +1,243 @@
+import AppKit
+import SwiftUI
+
+struct ContentView: View {
+    @ObservedObject var manager: LauncherManager
+    @ObservedObject var loginItem: LoginItemController
+    @State private var editor: ProfileEditor?
+    @State private var showDeleteConfirmation = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            header
+            Divider()
+            profileBar
+            launcherList
+            Divider()
+            settings
+        }
+        .padding(22)
+        .frame(minWidth: 640, minHeight: 480)
+        .sheet(item: $editor) { editor in
+            ProfileEditorSheet(editor: editor, manager: manager)
+        }
+        .confirmationDialog(
+            "Delete \(manager.activeProfile.name)?",
+            isPresented: $showDeleteConfirmation,
+            titleVisibility: .visible
+        ) {
+            Button("Delete Profile", role: .destructive) {
+                _ = manager.deleteProfile(id: manager.activeProfile.id)
+            }
+        } message: {
+            Text("This also removes the launchers stored in this profile. Linked applications are not affected.")
+        }
+    }
+
+    private var header: some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("LazyLauncher").font(.largeTitle.bold())
+                Text("Floating shortcuts for your most-used applications.")
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            Button("Create Launcher…") { manager.createLauncherFromPicker() }
+                .keyboardShortcut(.defaultAction)
+                .accessibilityIdentifier("Create Launcher")
+        }
+    }
+
+    private var profileBar: some View {
+        HStack(spacing: 10) {
+            Text("Profile").font(.headline)
+            Picker(
+                "Profile",
+                selection: Binding(
+                    get: { manager.configuration.activeProfileID },
+                    set: { manager.activateProfile(id: $0) }
+                )
+            ) {
+                ForEach(manager.profiles) { Text($0.name).tag($0.id) }
+            }
+            .labelsHidden()
+            .frame(width: 190)
+            .accessibilityIdentifier("Active Profile")
+
+            Button {
+                editor = .create
+            } label: {
+                Label("Add Profile", systemImage: "plus")
+            }
+            .accessibilityIdentifier("Add Profile")
+
+            Button("Rename…") {
+                editor = .rename(manager.activeProfile)
+            }
+
+            Button("Delete…", role: .destructive) {
+                showDeleteConfirmation = true
+            }
+            .disabled(manager.activeProfile.isDefault)
+            Spacer()
+        }
+    }
+
+    @ViewBuilder
+    private var launcherList: some View {
+        if manager.launchers.isEmpty {
+            ContentUnavailableView(
+                "No Launchers in \(manager.activeProfile.name)",
+                systemImage: "app.dashed",
+                description: Text("Choose an application to create a floating launcher.")
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            List {
+                ForEach(manager.launchers) { launcher in
+                    HStack(spacing: 12) {
+                        launcherIcon(launcher)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(launcher.applicationName).font(.headline)
+                            HStack(spacing: 8) {
+                                Text(launcher.size.title)
+                                if launcher.groupID != nil {
+                                    Label("Grouped", systemImage: "rectangle.3.group")
+                                }
+                                if manager.isApplicationRunning(launcher) {
+                                    Text("Running").foregroundStyle(.green)
+                                }
+                                if !FileManager.default.fileExists(atPath: launcher.applicationPath) {
+                                    Text("Application missing").foregroundStyle(.red)
+                                }
+                            }
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button("Reassign…") { manager.reassignLauncher(id: launcher.id) }
+                        Button("Remove", role: .destructive) {
+                            manager.removeLauncher(id: launcher.id)
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+            }
+        }
+    }
+
+    private func launcherIcon(_ launcher: LauncherRecord) -> some View {
+        let image: NSImage
+        if FileManager.default.fileExists(atPath: launcher.applicationPath) {
+            image = NSWorkspace.shared.icon(forFile: launcher.applicationPath)
+        } else {
+            image = NSImage(
+                systemSymbolName: "questionmark.app.dashed",
+                accessibilityDescription: "Missing application"
+            ) ?? NSImage(size: NSSize(width: 38, height: 38))
+        }
+        return Image(nsImage: image)
+            .resizable()
+            .scaledToFit()
+            .frame(width: 38, height: 38)
+    }
+
+    private var settings: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Toggle(
+                    "Open LazyLauncher at Login",
+                    isOn: Binding(
+                        get: { loginItem.isEnabled },
+                        set: { loginItem.setEnabled($0) }
+                    )
+                )
+                Spacer()
+                if manager.accessibilityGranted {
+                    Label("Accessibility enabled", systemImage: "checkmark.shield")
+                        .foregroundStyle(.green)
+                } else {
+                    Button("Enable Accessibility…") {
+                        manager.requestAccessibilityPermission()
+                        manager.openAccessibilitySettings()
+                    }
+                }
+            }
+            if let error = loginItem.errorMessage ?? manager.persistenceError ?? manager.actionError {
+                Text(error).font(.caption).foregroundStyle(.red)
+            }
+            Text("LazyLauncher works locally. No analytics or user data leave this Mac.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+}
+
+private enum ProfileEditor: Identifiable {
+    case create
+    case rename(ProfileRecord)
+
+    var id: String {
+        switch self {
+        case .create: "create"
+        case .rename(let profile): "rename-\(profile.id)"
+        }
+    }
+}
+
+private struct ProfileEditorSheet: View {
+    let editor: ProfileEditor
+    @ObservedObject var manager: LauncherManager
+    @Environment(\.dismiss) private var dismiss
+    @State private var name: String
+    @State private var validationError: String?
+
+    init(editor: ProfileEditor, manager: LauncherManager) {
+        self.editor = editor
+        self.manager = manager
+        switch editor {
+        case .create: _name = State(initialValue: "")
+        case .rename(let profile): _name = State(initialValue: profile.name)
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text(title).font(.title2.bold())
+            TextField("Profile Name", text: $name)
+                .textFieldStyle(.roundedBorder)
+                .accessibilityIdentifier("Profile Name")
+            if let validationError {
+                Text(validationError).font(.caption).foregroundStyle(.red)
+            }
+            HStack {
+                Spacer()
+                Button("Cancel", role: .cancel) { dismiss() }
+                Button(actionTitle) { submit() }
+                    .keyboardShortcut(.defaultAction)
+                    .accessibilityIdentifier(actionTitle)
+            }
+        }
+        .padding(22)
+        .frame(width: 360)
+    }
+
+    private var title: String {
+        switch editor { case .create: "New Profile"; case .rename: "Rename Profile" }
+    }
+    private var actionTitle: String {
+        switch editor { case .create: "Create Profile"; case .rename: "Save" }
+    }
+
+    private func submit() {
+        let succeeded: Bool
+        switch editor {
+        case .create:
+            succeeded = manager.createProfile(named: name)
+        case .rename(let profile):
+            succeeded = manager.renameProfile(id: profile.id, to: name)
+        }
+        if succeeded { dismiss() }
+        else { validationError = "Enter a unique, non-empty profile name." }
+    }
+}

@@ -2,7 +2,7 @@
 
 ## Objective
 
-Turn the current FloatLaunch prototype into LazyLauncher 0.2, a professional local-first macOS utility for persistent floating application launchers. The release adds lightweight hover animation, user-defined profiles, per-application window selection, release documentation, automated tests, and a reproducible distribution workflow.
+Turn the current FloatLaunch prototype into LazyLauncher 0.2, a professional local-first macOS utility for persistent floating application launchers. The release adds lightweight hover animation, user-defined profiles, launcher grouping, reliable application restore, release documentation, automated tests, and a reproducible distribution workflow.
 
 ## Product identity and migration
 
@@ -41,19 +41,9 @@ Each launcher stores both the selected application path and bundle identifier. O
 
 If the application cannot be found, the widget remains manageable and displays a missing-application state instead of silently failing.
 
-## Window selection
+## Application restore
 
-The contextual menu gains a `Windows` submenu populated at the moment the menu opens. It lists the current application's accessible windows by title.
-
-Selecting a window:
-
-1. clears its minimized state when necessary;
-2. performs the Accessibility `Raise` action;
-3. activates the owning application.
-
-Window identifiers and Accessibility objects are not persisted because they are process-scoped and become invalid when the target application exits. If Accessibility permission is unavailable, the menu explains that permission is required and offers to open the correct System Settings page.
-
-The normal launcher click continues to open a closed application or restore and raise an existing application window.
+A normal launcher click opens a closed application or restores and raises an existing application window. The contextual menu does not expose a separate window picker. If Accessibility permission is unavailable, normal activation still works and the manager offers the dedicated permission control needed for precise minimized-window restoration.
 
 ## Hover animation
 
@@ -66,6 +56,18 @@ Hovering over a widget uses a short AppKit animation:
 
 The animation does not continuously consume CPU, does not change the saved position, and respects Reduce Motion by falling back to a simple highlight.
 
+## Launcher groups
+
+Launchers can be arranged as a compact horizontal group like a small floating dock. The contextual menu uses the English actions `Group` and `Ungroup`.
+
+- `Group` joins all currently ungrouped launchers in the active profile in their current left-to-right visual order, without moving or resizing them.
+- Dragging any member moves the entire group on that monitor while preserving the exact relative positions and overlap chosen by the user.
+- A group is reproduced on every connected monitor, while its anchor position remains independent per monitor.
+- `Ungroup` separates the members in place without moving them, deleting widgets, or affecting their linked applications.
+- Closing one widget removes only that widget; the remaining members stay grouped when at least two remain.
+
+The model persists a stable optional group UUID and an integer group order on each launcher. Selection state and drag state are transient.
+
 ## Manager and contextual menus
 
 The manager window supports profile creation, rename, deletion, and selection. Its launcher list shows the application icon, name, active profile, size, running state, and missing-application state.
@@ -75,19 +77,23 @@ The widget contextual menu is:
 ```text
 New Launcher…
 Open Application
-Windows
 Reassign Application…
 Size
   Small
   Medium
-Close Widget
+Opacity [mouse-adjustable slider]
+Group
+Ungroup
+Quit Application
 ```
 
-Creating a launcher assigns it to the active profile. Closing a widget removes only that launcher record and never terminates the linked application.
+Only the action that applies to the current launcher is enabled: an ungrouped launcher shows `Group`, while a grouped launcher shows `Ungroup`.
+
+Creating a launcher assigns it to the active profile. Opacity is saved per widget and cannot be reduced below 25%, so a launcher cannot become invisible. `Quit Application` asks macOS to terminate the linked application normally and leaves the launcher record in place.
 
 ## Permissions and privacy
 
-LazyLauncher remains local-first and sends no analytics, configuration, application names, window titles, or other user data to external services.
+LazyLauncher remains local-first and sends no analytics, configuration, application names, or other user data to external services.
 
 Accessibility permission is used only to inspect, restore, and raise windows selected by the user. The manager displays current permission status, explains why the permission is needed, and links to System Settings.
 

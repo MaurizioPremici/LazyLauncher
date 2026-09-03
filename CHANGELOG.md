@@ -1,0 +1,27 @@
+# Changelog
+
+All notable changes to LazyLauncher are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses semantic versioning.
+
+## [Unreleased]
+
+## [0.2.0] - 2026-09-03
+
+### Added
+
+- Unlimited floating application launchers on every connected display.
+- Independent launcher positions per display.
+- Application icon extraction and moved-application recovery by bundle identifier.
+- Application open, restore, and raise behavior.
+- Small and medium launcher sizes.
+- Lightweight hover animation with Reduce Motion support.
+- User-defined profiles with a protected Default profile.
+- `Group` and `Ungroup` actions with group-aware dragging.
+- Per-widget opacity slider controlled directly with the mouse.
+- `Quit Application` action that leaves the widget in place.
+- Login item, menu-bar controls, local configuration migration, and visible error states.
+- Automated tests, GitHub Actions workflow, privacy policy, release tooling, and original app icon.
+
+### Changed
+
+- Renamed the product from FloatLaunch to LazyLauncher.
+- Changed the bundle identifier to `com.mauriziopremici.LazyLauncher`.

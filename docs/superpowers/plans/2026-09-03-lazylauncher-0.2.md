@@ -2,9 +2,9 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Rename FloatLaunch to LazyLauncher and deliver version 0.2.0 with profiles, hover animation, accessible window selection, professional assets and documentation, CI, and a reproducible Developer ID distribution workflow.
+**Goal:** Rename FloatLaunch to LazyLauncher and deliver version 0.2.0 with profiles, launcher grouping, hover animation, reliable application restoration, professional assets and documentation, CI, and a reproducible Developer ID distribution workflow.
 
-**Architecture:** `LauncherManager` owns a versioned `LauncherConfiguration`, profile selection, persistence, and panel lifecycles. `ApplicationResolver` resolves moved apps, `ApplicationWindowService` owns Accessibility operations, and `FloatingLauncherWindowController` renders one panel per launcher per display. Release tooling remains separate from runtime code and never embeds credentials.
+**Architecture:** `LauncherManager` owns a versioned `LauncherConfiguration`, profile selection, persistence, and panel lifecycles. `ApplicationResolver` resolves moved apps, `ApplicationWindowService` owns restore and raise operations, and `FloatingLauncherWindowController` renders one panel per launcher per display. Release tooling remains separate from runtime code and never embeds credentials.
 
 **Tech Stack:** Swift 5, SwiftUI, AppKit, ApplicationServices Accessibility API, ServiceManagement, Swift Testing, XCTest UI testing, Xcode 16.4, GitHub Actions, shell release tooling.
 
@@ -30,9 +30,9 @@
 - `LazyLauncher/Models/LauncherConfiguration.swift`: versioned configuration, profiles, launchers, and saved positions.
 - `LazyLauncher/Services/ConfigurationStore.swift`: atomic load, migration, validation, and save.
 - `LazyLauncher/Services/ApplicationResolver.swift`: path and bundle-identifier resolution.
-- `LazyLauncher/Services/ApplicationWindowService.swift`: Accessibility permission, window listing, restore, and raise.
+- `LazyLauncher/Services/ApplicationWindowService.swift`: Accessibility permission, restore, and raise.
 - `LazyLauncher/LauncherManager.swift`: active-profile state and launcher window-controller orchestration.
-- `LazyLauncher/FloatingLauncherWindowController.swift`: widget view, hover animation, drag, and contextual menu.
+- `LazyLauncher/FloatingLauncherWindowController.swift`: widget view, hover animation, group-aware drag, and contextual menu.
 - `LazyLauncher/ContentView.swift`: profile and launcher management interface.
 - `LazyLauncherTests/`: model, migration, resolver, and persistence tests.
 - `LazyLauncherUITests/`: profile-management UI tests.
@@ -268,17 +268,16 @@ git add LazyLauncher/ContentView.swift LazyLauncher/LazyLauncherApp.swift LazyLa
 git commit -m "feat: add profile management interface"
 ```
 
-### Task 4: Resolve moved applications and expose window operations
+### Task 4: Resolve moved applications and restore minimized windows
 
 **Files:**
 - Create: `LazyLauncher/Services/ApplicationResolver.swift`
 - Rewrite: `LazyLauncher/Services/ApplicationWindowService.swift`
 - Modify: `LazyLauncher/LauncherManager.swift`
 - Test: `LazyLauncherTests/ApplicationResolverTests.swift`
-- Test: `LazyLauncherTests/WindowDescriptorTests.swift`
 
 **Interfaces:**
-- Produces: `ApplicationResolver.resolve(path:bundleIdentifier:) -> URL?`, `ApplicationWindowDescriptor`, `ApplicationWindowService.windows(for:)`, and `ApplicationWindowService.restoreAndRaise(_:)`.
+- Produces: `ApplicationResolver.resolve(path:bundleIdentifier:) -> URL?`, explicit Accessibility permission state, and normal-click restore/raise behavior.
 
 - [ ] **Step 1: Write failing resolver tests**
 
@@ -300,18 +299,9 @@ git commit -m "feat: add profile management interface"
 
 Production lookup uses `NSWorkspace.shared.urlForApplication(withBundleIdentifier:)`. The manager updates the saved path when bundle lookup recovers an app.
 
-- [ ] **Step 3: Implement ephemeral window descriptors**
+- [ ] **Step 3: Implement restore and raise**
 
-```swift
-struct ApplicationWindowDescriptor: Identifiable {
-    let id: String
-    let title: String
-    let element: AXUIElement
-    let processIdentifier: pid_t
-}
-```
-
-`windows(for:)` reads `kAXWindowsAttribute`, filters empty titles only when a better titled window exists, and generates process-scoped IDs. `restoreAndRaise(_:)` sets `kAXMinimizedAttribute` to false, performs `kAXRaiseAction`, yields activation, and activates the owner.
+Normal launcher activation clears `kAXMinimizedAttribute`, performs `kAXRaiseAction`, and activates the owner when Accessibility permission is already granted. A normal click never triggers the permission prompt.
 
 - [ ] **Step 4: Add permission state and settings link**
 
@@ -332,29 +322,28 @@ git add LazyLauncher/Services LazyLauncher/LauncherManager.swift LazyLauncherTes
 git commit -m "feat: add application and window resolution"
 ```
 
-### Task 5: Add dynamic Windows menu and hover animation
+### Task 5: Add grouping controls and hover animation
 
 **Files:**
 - Modify: `LazyLauncher/FloatingLauncherWindowController.swift`
 - Modify: `LazyLauncher/LauncherManager.swift`
-- Test: `LazyLauncherTests/LauncherMenuModelTests.swift`
+- Test: `LazyLauncherTests/LauncherConfigurationTests.swift`
 
 **Interfaces:**
-- Consumes: Task 4 window service.
-- Produces: contextual `Windows` submenu and Reduce Motion-aware hover behavior.
+- Consumes: Task 2 configuration model.
+- Produces: contextual `Group` / `Ungroup` controls, group-aware dragging, and Reduce Motion-aware hover behavior.
 
-- [ ] **Step 1: Write a failing menu-model test**
+- [ ] **Step 1: Write a failing group-model test**
 
 ```swift
-@Test func windowTitlesBecomeMenuEntries() {
-    let entries = LauncherMenuModel.windowEntries(titles: ["README", "Terminal"])
-    #expect(entries.map(\.title) == ["README", "Terminal"])
+@Test func groupingPreservesSavedPositions() {
+    // Group order changes, saved screen coordinates do not.
 }
 ```
 
-- [ ] **Step 2: Verify RED and implement menu entries**
+- [ ] **Step 2: Verify RED and implement Group / Ungroup**
 
-The contextual menu order matches the spec. Window items are rebuilt on every right click and retain descriptors only for the life of that menu. Selecting an item calls the manager's window-selection closure.
+`Group` links ungrouped launchers in their current visual order without moving them. Dragging any member moves every group member by the same delta. `Ungroup` preserves the final coordinates.
 
 - [ ] **Step 3: Implement hover animation**
 
@@ -379,8 +368,8 @@ override func updateTrackingAreas() {
 xcodebuild test -quiet -project LazyLauncher.xcodeproj -scheme LazyLauncher \
   -destination 'platform=macOS,arch=arm64' CODE_SIGNING_ALLOWED=NO
 git add LazyLauncher/FloatingLauncherWindowController.swift \
-  LazyLauncher/LauncherManager.swift LazyLauncherTests/LauncherMenuModelTests.swift
-git commit -m "feat: add window menu and hover animation"
+  LazyLauncher/LauncherManager.swift LazyLauncherTests/LauncherConfigurationTests.swift
+git commit -m "feat: add launcher grouping and hover animation"
 ```
 
 ### Task 6: Create and install the official app icon

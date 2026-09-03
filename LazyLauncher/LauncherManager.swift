@@ -1,0 +1,440 @@
+import AppKit
+import Combine
+import Foundation
+
+@MainActor
+final class LauncherManager: ObservableObject {
+    static let shared = LauncherManager()
+
+    @Published private(set) var configuration: LauncherConfiguration
+    @Published private(set) var persistenceError: String?
+    @Published private(set) var actionError: String?
+
+    var profiles: [ProfileRecord] { configuration.profiles }
+    var activeProfile: ProfileRecord { configuration.activeProfile }
+    var launchers: [LauncherRecord] {
+        configuration.launchers.filter { $0.profileID == configuration.activeProfileID }
+    }
+    var accessibilityGranted: Bool {
+        windowService.permissionState() == .granted
+    }
+
+    private let store: ConfigurationStore
+    private let resolver: ApplicationResolver
+    private let windowService: ApplicationWindowService
+    private var controllers: [UUID: [String: FloatingLauncherWindowController]] = [:]
+    private var observers: [NSObjectProtocol] = []
+    private var hasStarted = false
+
+    private init(
+        store: ConfigurationStore = ConfigurationStore(),
+        resolver: ApplicationResolver = ApplicationResolver(),
+        windowService: ApplicationWindowService? = nil
+    ) {
+        self.store = store
+        self.resolver = resolver
+        self.windowService = windowService ?? .shared
+
+        if ProcessInfo.processInfo.arguments.contains("--reset-configuration") {
+            try? FileManager.default.removeItem(at: store.configurationURL)
+        }
+
+        do {
+            configuration = try store.load()
+        } catch {
+            configuration = .empty
+            persistenceError = "Unable to load configuration: \(error.localizedDescription)"
+        }
+    }
+
+    func start() {
+        guard !hasStarted else { return }
+        hasStarted = true
+        synchronizeWindows()
+
+        let center = NotificationCenter.default
+        observers.append(center.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in self?.synchronizeWindows() }
+        })
+
+        for name in [
+            NSWorkspace.didLaunchApplicationNotification,
+            NSWorkspace.didTerminateApplicationNotification
+        ] {
+            observers.append(NSWorkspace.shared.notificationCenter.addObserver(
+                forName: name,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor [weak self] in self?.objectWillChange.send() }
+            })
+        }
+    }
+
+    func createLauncherFromPicker() {
+        guard
+            let url = ApplicationPicker.chooseApplication(),
+            ApplicationSelectionValidator.accepts(url)
+        else { return }
+
+        let record = LauncherRecord(
+            profileID: configuration.activeProfileID,
+            applicationPath: url.path,
+            bundleIdentifier: Bundle(url: url)?.bundleIdentifier
+        )
+        configuration.launchers.append(record)
+        createWindows(for: record)
+        save()
+    }
+
+    func reassignLauncher(id: UUID) {
+        guard
+            let url = ApplicationPicker.chooseApplication(),
+            ApplicationSelectionValidator.accepts(url),
+            let index = launcherIndex(id)
+        else { return }
+
+        configuration.launchers[index].applicationPath = url.path
+        configuration.launchers[index].bundleIdentifier = Bundle(url: url)?.bundleIdentifier
+        controllers[id]?.values.forEach {
+            $0.updateApplication(url, displayName: configuration.launchers[index].applicationName)
+        }
+        save()
+    }
+
+    @discardableResult
+    func createProfile(named name: String) -> Bool {
+        guard configuration.createProfile(named: name) != nil else { return false }
+        profileDidChange()
+        return true
+    }
+
+    @discardableResult
+    func renameProfile(id: UUID, to name: String) -> Bool {
+        guard configuration.renameProfile(id: id, to: name) else { return false }
+        save()
+        return true
+    }
+
+    @discardableResult
+    func deleteProfile(id: UUID) -> Bool {
+        guard configuration.deleteProfile(id: id) else { return false }
+        profileDidChange()
+        return true
+    }
+
+    func activateProfile(id: UUID) {
+        guard
+            configuration.activeProfileID != id,
+            configuration.profiles.contains(where: { $0.id == id })
+        else { return }
+        configuration.activeProfileID = id
+        profileDidChange()
+    }
+
+    func activateLauncher(id: UUID) {
+        guard let url = resolvedURL(for: id) else {
+            actionError = "The linked application could not be found. Reassign this launcher."
+            NSSound.beep()
+            return
+        }
+        actionError = nil
+        windowService.activate(url)
+    }
+
+    func quitApplication(for launcherID: UUID) {
+        guard let index = launcherIndex(launcherID) else { return }
+        windowService.quit(bundleIdentifier: configuration.launchers[index].bundleIdentifier)
+    }
+
+    func requestAccessibilityPermission() {
+        _ = windowService.permissionState(prompt: true)
+        objectWillChange.send()
+    }
+
+    func openAccessibilitySettings() {
+        windowService.openAccessibilitySettings()
+    }
+
+    func isApplicationRunning(_ launcher: LauncherRecord) -> Bool {
+        guard let identifier = launcher.bundleIdentifier else { return false }
+        return !NSRunningApplication.runningApplications(
+            withBundleIdentifier: identifier
+        ).isEmpty
+    }
+
+    func setSize(_ newSize: LauncherSize, for launcherID: UUID) {
+        guard let index = launcherIndex(launcherID) else { return }
+        let groupID = configuration.launchers[index].groupID
+        let affectedIDs = groupID.map(groupMemberIDs) ?? [launcherID]
+
+        for id in affectedIDs {
+            guard let memberIndex = launcherIndex(id) else { continue }
+            configuration.launchers[memberIndex].size = newSize
+            controllers[id]?.values.forEach { _ = $0.updateSize(newSize) }
+        }
+        persistControllerPositions(for: affectedIDs)
+        save()
+    }
+
+    func setOpacity(_ opacity: Double, for launcherID: UUID) {
+        guard let index = launcherIndex(launcherID) else { return }
+        let value = LauncherRecord.clampedOpacity(opacity)
+        configuration.launchers[index].opacity = value
+        controllers[launcherID]?.values.forEach { $0.updateOpacity(value) }
+        save()
+    }
+
+    func canGroup(_ launcherID: UUID) -> Bool {
+        guard
+            let index = launcherIndex(launcherID),
+            configuration.launchers[index].groupID == nil
+        else { return false }
+        return launchers.filter { $0.groupID == nil }.count >= 2
+    }
+
+    func groupAllVisibleLaunchers(on screenID: String) {
+        let candidates = launchers.filter { $0.groupID == nil }
+        persistControllerPositions(for: candidates.map(\.id))
+        let orderedIDs = candidates.sorted {
+            let leftX = controllers[$0.id]?[screenID]?.frame?.minX ?? 0
+            let rightX = controllers[$1.id]?[screenID]?.frame?.minX ?? 0
+            return leftX < rightX
+        }.map(\.id)
+
+        guard configuration.groupLaunchers(
+            orderedIDs: orderedIDs,
+            profileID: configuration.activeProfileID
+        ) != nil else { return }
+        save()
+    }
+
+    func ungroupLauncher(id: UUID) {
+        guard
+            let index = launcherIndex(id),
+            let groupID = configuration.launchers[index].groupID
+        else { return }
+
+        let memberIDs = groupMemberIDs(groupID)
+        configuration.ungroup(groupID: groupID)
+        persistControllerPositions(for: memberIDs)
+        save()
+    }
+
+    func removeLauncher(id: UUID) {
+        let groupID = launcherIndex(id).flatMap { configuration.launchers[$0].groupID }
+        controllers[id]?.values.forEach { $0.close() }
+        controllers[id] = nil
+        configuration.launchers.removeAll { $0.id == id }
+
+        if let groupID {
+            let remaining = groupMemberIDs(groupID)
+            if remaining.count == 1, let remainingIndex = launcherIndex(remaining[0]) {
+                configuration.launchers[remainingIndex].groupID = nil
+                configuration.launchers[remainingIndex].groupOrder = nil
+            } else {
+                normalizeGroupOrder(groupID)
+            }
+        }
+        save()
+    }
+
+    private func profileDidChange() {
+        controllers.values.flatMap(\.values).forEach { $0.close() }
+        controllers.removeAll()
+        synchronizeWindows()
+        save()
+    }
+
+    private func synchronizeWindows() {
+        let visibleIDs = Set(launchers.map(\.id))
+        for id in Array(controllers.keys) where !visibleIDs.contains(id) {
+            controllers[id]?.values.forEach { $0.close() }
+            controllers[id] = nil
+        }
+
+        let currentScreenIDs = Set(NSScreen.screens.map(screenIdentifier))
+        for launcher in launchers {
+            var launcherControllers = controllers[launcher.id] ?? [:]
+            for screenID in Array(launcherControllers.keys)
+            where !currentScreenIDs.contains(screenID) {
+                launcherControllers[screenID]?.close()
+                launcherControllers[screenID] = nil
+            }
+
+            for screen in NSScreen.screens {
+                let screenID = screenIdentifier(screen)
+                if let controller = launcherControllers[screenID] {
+                    controller.updateScreenFrame(screen.visibleFrame)
+                } else {
+                    launcherControllers[screenID] = createController(for: launcher, on: screen)
+                }
+            }
+            controllers[launcher.id] = launcherControllers
+        }
+    }
+
+    private func createWindows(for launcher: LauncherRecord) {
+        var result: [String: FloatingLauncherWindowController] = [:]
+        for screen in NSScreen.screens {
+            result[screenIdentifier(screen)] = createController(for: launcher, on: screen)
+        }
+        controllers[launcher.id] = result
+    }
+
+    private func createController(
+        for launcher: LauncherRecord,
+        on screen: NSScreen
+    ) -> FloatingLauncherWindowController {
+        let screenID = screenIdentifier(screen)
+        let controller = FloatingLauncherWindowController(
+            applicationURL: resolvedURL(for: launcher.id),
+            displayName: launcher.applicationName,
+            size: launcher.size,
+            opacity: launcher.opacity,
+            screenFrame: screen.visibleFrame,
+            origin: initialPosition(for: launcher, screenID: screenID, screen: screen),
+            onActivate: { [weak self] in self?.activateLauncher(id: launcher.id) },
+            onReassign: { [weak self] in self?.reassignLauncher(id: launcher.id) },
+            onSizeChange: { [weak self] in self?.setSize($0, for: launcher.id) },
+            onOpacityChange: { [weak self] in self?.setOpacity($0, for: launcher.id) },
+            canGroup: { [weak self] in self?.canGroup(launcher.id) ?? false },
+            isGrouped: { [weak self] in
+                guard let self, let index = self.launcherIndex(launcher.id) else { return false }
+                return self.configuration.launchers[index].groupID != nil
+            },
+            onGroup: { [weak self] in self?.groupAllVisibleLaunchers(on: screenID) },
+            onUngroup: { [weak self] in self?.ungroupLauncher(id: launcher.id) },
+            canQuit: { [weak self] in
+                guard let self, let index = self.launcherIndex(launcher.id) else { return false }
+                return self.isApplicationRunning(self.configuration.launchers[index])
+            },
+            onQuit: { [weak self] in self?.quitApplication(for: launcher.id) },
+            onDragBy: { [weak self] in self?.moveLauncher(id: launcher.id, screenID: screenID, by: $0) },
+            onDragEnded: { [weak self] in self?.finishMoving(id: launcher.id) }
+        )
+        controller.showLauncher()
+        return controller
+    }
+
+    private func moveLauncher(id: UUID, screenID: String, by requestedDelta: NSPoint) {
+        guard let index = launcherIndex(id) else { return }
+        let groupID = configuration.launchers[index].groupID
+        let ids = groupID.map(groupMemberIDs) ?? [id]
+        let activeControllers = ids.compactMap { controllers[$0]?[screenID] }
+        guard
+            !activeControllers.isEmpty,
+            let screen = NSScreen.screens.first(where: { screenIdentifier($0) == screenID })
+        else { return }
+
+        let frames = activeControllers.compactMap(\.frame)
+        guard
+            let minX = frames.map(\.minX).min(), let maxX = frames.map(\.maxX).max(),
+            let minY = frames.map(\.minY).min(), let maxY = frames.map(\.maxY).max()
+        else { return }
+
+        let visible = screen.visibleFrame
+        let delta = NSPoint(
+            x: min(max(requestedDelta.x, visible.minX - minX), visible.maxX - maxX),
+            y: min(max(requestedDelta.y, visible.minY - minY), visible.maxY - maxY)
+        )
+        activeControllers.forEach { $0.move(by: delta) }
+    }
+
+    private func finishMoving(id: UUID) {
+        guard let index = launcherIndex(id) else { return }
+        let ids = configuration.launchers[index].groupID.map(groupMemberIDs) ?? [id]
+        persistControllerPositions(for: ids)
+        save()
+    }
+
+    private func groupMemberIDs(_ groupID: UUID) -> [UUID] {
+        configuration.launchers
+            .filter { $0.groupID == groupID }
+            .sorted { ($0.groupOrder ?? 0) < ($1.groupOrder ?? 0) }
+            .map(\.id)
+    }
+
+    private func normalizeGroupOrder(_ groupID: UUID) {
+        for (order, id) in groupMemberIDs(groupID).enumerated() {
+            if let index = launcherIndex(id) {
+                configuration.launchers[index].groupOrder = order
+            }
+        }
+    }
+
+    private func initialPosition(
+        for launcher: LauncherRecord,
+        screenID: String,
+        screen: NSScreen
+    ) -> NSPoint {
+        let side = launcher.size.points
+        let frame = screen.visibleFrame
+        if let saved = launcher.positions[screenID] {
+            return clamp(NSPoint(x: saved.x, y: saved.y), side: side, inside: frame)
+        }
+        let index = launchers.firstIndex(where: { $0.id == launcher.id }) ?? 0
+        let offset = CGFloat(index % 8) * 12
+        return NSPoint(x: frame.maxX - side - 24 - offset, y: frame.maxY - side - 24 - offset)
+    }
+
+    private func persistControllerPositions(for ids: [UUID]) {
+        for id in ids {
+            guard let index = launcherIndex(id) else { continue }
+            for (screenID, controller) in controllers[id] ?? [:] {
+                guard let origin = controller.frame?.origin else { continue }
+                configuration.launchers[index].positions[screenID] = SavedPosition(
+                    x: origin.x,
+                    y: origin.y
+                )
+            }
+        }
+    }
+
+    private func resolvedURL(for launcherID: UUID) -> URL? {
+        guard let index = launcherIndex(launcherID) else { return nil }
+        let launcher = configuration.launchers[index]
+        guard let url = resolver.resolve(
+            path: launcher.applicationPath,
+            bundleIdentifier: launcher.bundleIdentifier
+        ) else { return nil }
+        if url.path != launcher.applicationPath {
+            configuration.launchers[index].applicationPath = url.path
+            save()
+        }
+        return url
+    }
+
+    private func launcherIndex(_ id: UUID) -> Int? {
+        configuration.launchers.firstIndex(where: { $0.id == id })
+    }
+
+    private func save() {
+        do {
+            try store.save(configuration)
+            persistenceError = nil
+        } catch {
+            persistenceError = "Unable to save configuration: \(error.localizedDescription)"
+        }
+    }
+
+    private func screenIdentifier(_ screen: NSScreen) -> String {
+        let key = NSDeviceDescriptionKey("NSScreenNumber")
+        if let number = screen.deviceDescription[key] as? NSNumber {
+            return number.stringValue
+        }
+        let frame = screen.frame
+        return "\(frame.origin.x)-\(frame.origin.y)-\(frame.width)-\(frame.height)"
+    }
+
+    private func clamp(_ position: NSPoint, side: CGFloat, inside frame: NSRect) -> NSPoint {
+        NSPoint(
+            x: min(max(position.x, frame.minX), max(frame.minX, frame.maxX - side)),
+            y: min(max(position.y, frame.minY), max(frame.minY, frame.maxY - side))
+        )
+    }
+}

@@ -1,0 +1,223 @@
+import Foundation
+
+struct SavedPosition: Codable, Equatable {
+    var x: Double
+    var y: Double
+}
+
+struct ProfileRecord: Codable, Identifiable, Equatable {
+    let id: UUID
+    var name: String
+    var isDefault: Bool
+
+    init(id: UUID = UUID(), name: String, isDefault: Bool = false) {
+        self.id = id
+        self.name = name
+        self.isDefault = isDefault
+    }
+}
+
+struct LauncherRecord: Codable, Identifiable, Equatable {
+    static let minimumOpacity = 0.25
+
+    let id: UUID
+    var profileID: UUID
+    var applicationPath: String
+    var bundleIdentifier: String?
+    var size: LauncherSize
+    var positions: [String: SavedPosition]
+    var groupID: UUID?
+    var groupOrder: Int?
+    var opacity: Double
+
+    init(
+        id: UUID = UUID(),
+        profileID: UUID,
+        applicationPath: String,
+        bundleIdentifier: String? = nil,
+        size: LauncherSize = .medium,
+        positions: [String: SavedPosition] = [:],
+        groupID: UUID? = nil,
+        groupOrder: Int? = nil,
+        opacity: Double = 1
+    ) {
+        self.id = id
+        self.profileID = profileID
+        self.applicationPath = applicationPath
+        self.bundleIdentifier = bundleIdentifier
+        self.size = size
+        self.positions = positions
+        self.groupID = groupID
+        self.groupOrder = groupOrder
+        self.opacity = Self.clampedOpacity(opacity)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id
+        case profileID
+        case applicationPath
+        case bundleIdentifier
+        case size
+        case positions
+        case groupID
+        case groupOrder
+        case opacity
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        profileID = try container.decode(UUID.self, forKey: .profileID)
+        applicationPath = try container.decode(String.self, forKey: .applicationPath)
+        bundleIdentifier = try container.decodeIfPresent(String.self, forKey: .bundleIdentifier)
+        size = try container.decode(LauncherSize.self, forKey: .size)
+        positions = try container.decode([String: SavedPosition].self, forKey: .positions)
+        groupID = try container.decodeIfPresent(UUID.self, forKey: .groupID)
+        groupOrder = try container.decodeIfPresent(Int.self, forKey: .groupOrder)
+        opacity = Self.clampedOpacity(
+            try container.decodeIfPresent(Double.self, forKey: .opacity) ?? 1
+        )
+    }
+
+    static func clampedOpacity(_ value: Double) -> Double {
+        min(max(value, minimumOpacity), 1)
+    }
+
+    var applicationURL: URL {
+        URL(fileURLWithPath: applicationPath)
+    }
+
+    var applicationName: String {
+        applicationURL.deletingPathExtension().lastPathComponent
+    }
+}
+
+struct LauncherConfiguration: Codable, Equatable {
+    static let currentSchemaVersion = 3
+
+    var schemaVersion: Int
+    var activeProfileID: UUID
+    var profiles: [ProfileRecord]
+    var launchers: [LauncherRecord]
+
+    static var empty: LauncherConfiguration {
+        let profile = ProfileRecord(name: "Default", isDefault: true)
+        return LauncherConfiguration(
+            schemaVersion: currentSchemaVersion,
+            activeProfileID: profile.id,
+            profiles: [profile],
+            launchers: []
+        )
+    }
+
+    var activeProfile: ProfileRecord {
+        profiles.first(where: { $0.id == activeProfileID })
+            ?? profiles.first
+            ?? ProfileRecord(name: "Default", isDefault: true)
+    }
+
+    mutating func createProfile(named rawName: String) -> ProfileRecord? {
+        let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard
+            !name.isEmpty,
+            !profiles.contains(where: {
+                $0.name.caseInsensitiveCompare(name) == .orderedSame
+            })
+        else {
+            return nil
+        }
+
+        let profile = ProfileRecord(name: name)
+        profiles.append(profile)
+        activeProfileID = profile.id
+        return profile
+    }
+
+    mutating func renameProfile(id: UUID, to rawName: String) -> Bool {
+        let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard
+            !name.isEmpty,
+            let index = profiles.firstIndex(where: { $0.id == id }),
+            !profiles.contains(where: {
+                $0.id != id &&
+                    $0.name.caseInsensitiveCompare(name) == .orderedSame
+            })
+        else {
+            return false
+        }
+
+        profiles[index].name = name
+        return true
+    }
+
+    mutating func deleteProfile(id: UUID) -> Bool {
+        guard
+            let profile = profiles.first(where: { $0.id == id }),
+            !profile.isDefault
+        else {
+            return false
+        }
+
+        profiles.removeAll(where: { $0.id == id })
+        launchers.removeAll(where: { $0.profileID == id })
+
+        if activeProfileID == id {
+            activeProfileID = profiles.first(where: { $0.isDefault })?.id
+                ?? profiles[0].id
+        }
+
+        return true
+    }
+
+    mutating func normalize() {
+        schemaVersion = Self.currentSchemaVersion
+
+        if profiles.isEmpty {
+            self = .empty
+            return
+        }
+
+        if !profiles.contains(where: { $0.id == activeProfileID }) {
+            activeProfileID = profiles.first(where: { $0.isDefault })?.id
+                ?? profiles[0].id
+        }
+
+        let profileIDs = Set(profiles.map(\.id))
+        launchers.removeAll(where: { !profileIDs.contains($0.profileID) })
+        for index in launchers.indices {
+            launchers[index].opacity = LauncherRecord.clampedOpacity(
+                launchers[index].opacity
+            )
+        }
+    }
+
+    mutating func groupLaunchers(
+        orderedIDs: [UUID],
+        profileID: UUID
+    ) -> UUID? {
+        let uniqueIDs = orderedIDs.reduce(into: [UUID]()) { result, id in
+            if !result.contains(id) { result.append(id) }
+        }
+        guard uniqueIDs.count >= 2 else { return nil }
+        let indices = uniqueIDs.compactMap { id in
+            launchers.firstIndex {
+                $0.id == id && $0.profileID == profileID && $0.groupID == nil
+            }
+        }
+        guard indices.count == uniqueIDs.count else { return nil }
+
+        let groupID = UUID()
+        for (order, index) in indices.enumerated() {
+            launchers[index].groupID = groupID
+            launchers[index].groupOrder = order
+        }
+        return groupID
+    }
+
+    mutating func ungroup(groupID: UUID) {
+        for index in launchers.indices where launchers[index].groupID == groupID {
+            launchers[index].groupID = nil
+            launchers[index].groupOrder = nil
+        }
+    }
+}
