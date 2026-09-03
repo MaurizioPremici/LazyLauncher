@@ -118,4 +118,12 @@ struct LauncherConfigurationTests {
             #expect(decoded == style)
         }
     }
+
+    @Test
+    func playfulUsesMotionWithoutColoredFeedback() {
+        #expect(LauncherEffectStyle.playful.usesGlow == false)
+        #expect(LauncherEffectStyle.playful.usesLaunchPulse == false)
+        #expect(LauncherEffectStyle.subtle.usesGlow == true)
+        #expect(LauncherEffectStyle.subtle.usesLaunchPulse == true)
+    }
 }

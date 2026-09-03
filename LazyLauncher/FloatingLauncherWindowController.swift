@@ -504,13 +504,13 @@ private final class LauncherIconView: NSView {
         layer.transform = transform
         imageView.alphaValue = baseAlpha
         imageView.layer?.shadowColor = NSColor.controlAccentColor.cgColor
-        imageView.layer?.shadowOpacity = isHovered ? (effectStyle == .playful ? 0.6 : 0.38) : 0
-        imageView.layer?.shadowRadius = effectStyle == .playful ? 12 : 8
+        imageView.layer?.shadowOpacity = isHovered && effectStyle.usesGlow ? 0.38 : 0
+        imageView.layer?.shadowRadius = 8
         imageView.layer?.shadowOffset = .zero
     }
 
     private func animateLaunchFeedback() {
-        guard effectStyle != .off, let layer else { return }
+        guard effectStyle.usesLaunchPulse, let layer else { return }
         if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             NSAnimationContext.runAnimationGroup { context in
                 context.duration = 0.12
@@ -531,18 +531,18 @@ private final class LauncherIconView: NSView {
         )
         ring.fillColor = NSColor.clear.cgColor
         ring.strokeColor = NSColor.controlAccentColor.cgColor
-        ring.lineWidth = effectStyle == .playful ? 3 : 2
+        ring.lineWidth = 2
         layer.insertSublayer(ring, below: imageView.layer)
 
         let scale = CABasicAnimation(keyPath: "transform.scale")
         scale.fromValue = 0.82
-        scale.toValue = effectStyle == .playful ? 1.45 : 1.25
+        scale.toValue = 1.25
         let fade = CABasicAnimation(keyPath: "opacity")
         fade.fromValue = 0.9
         fade.toValue = 0
         let group = CAAnimationGroup()
         group.animations = [scale, fade]
-        group.duration = effectStyle == .playful ? 0.42 : 0.3
+        group.duration = 0.3
         group.timingFunction = CAMediaTimingFunction(name: .easeOut)
         CATransaction.begin()
         CATransaction.setCompletionBlock { ring.removeFromSuperlayer() }

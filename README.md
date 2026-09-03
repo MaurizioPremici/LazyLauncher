@@ -62,7 +62,7 @@ Remove Widget
 
 **Opacity** is adjusted directly with the mouse and is saved per widget. **Quit Application** asks macOS to quit the linked application normally; it does not remove the widget. **Remove Widget** deletes only the selected launcher and leaves the linked application running.
 
-**Subtle** is the default effect: soft hover lift and glow, pressed feedback, a short launch pulse, and a fade when removing the widget. **Playful** uses stronger motion, while **Off** disables decorative animation. macOS Reduce Motion is always respected.
+**Subtle** is the default effect: soft hover lift and glow, pressed feedback, a short launch pulse, and a fade when removing the widget. **Playful** uses only stronger Dock-style magnification and movement, without a colored glow or launch pulse. **Off** disables decorative animation. macOS Reduce Motion is always respected.
 
 ## Profiles
 

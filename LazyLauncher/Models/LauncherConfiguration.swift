@@ -17,6 +17,9 @@ enum LauncherEffectStyle: String, Codable, CaseIterable, Equatable {
         case .playful: return "Playful"
         }
     }
+
+    var usesGlow: Bool { self == .subtle }
+    var usesLaunchPulse: Bool { self == .subtle }
 }
 
 struct ProfileRecord: Codable, Identifiable, Equatable {
