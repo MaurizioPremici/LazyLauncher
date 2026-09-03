@@ -86,6 +86,36 @@ final class AppDelegate:
     ) -> Bool {
         false
     }
+
+}
+
+@MainActor
+final class ManagerWindowPresenter {
+    static let shared = ManagerWindowPresenter()
+
+    private var openWindowAction: (() -> Void)?
+
+    private init() {}
+
+    func register(_ action: @escaping () -> Void) {
+        openWindowAction = action
+    }
+
+    func show() {
+        NSApp.activate(ignoringOtherApps: true)
+        if let window = NSApp.windows.first(where: {
+            $0.title == "LazyLauncher" && !($0 is NSPanel)
+        }) {
+            window.makeKeyAndOrderFront(nil)
+            return
+        }
+        openWindowAction?()
+        DispatchQueue.main.async {
+            NSApp.windows.first(where: {
+                $0.title == "LazyLauncher" && !($0 is NSPanel)
+            })?.makeKeyAndOrderFront(nil)
+        }
+    }
 }
 
 struct StatusMenuView: View {
@@ -102,8 +132,10 @@ struct StatusMenuView: View {
         }
 
         Button("Show Manager") {
-            openWindow(id: "manager")
-            NSApp.activate(ignoringOtherApps: true)
+            ManagerWindowPresenter.shared.register {
+                openWindow(id: "manager")
+            }
+            ManagerWindowPresenter.shared.show()
         }
 
         Divider()

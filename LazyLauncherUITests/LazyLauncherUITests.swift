@@ -26,7 +26,12 @@ final class LazyLauncherUITests: XCTestCase {
     func testExample() throws {
         // UI tests must launch the application that they test.
         let app = XCUIApplication()
-        app.launchArguments = ["--ui-testing", "--reset-configuration"]
+        app.launchArguments = [
+            "--ui-testing",
+            "--reset-configuration",
+            "-ApplePersistenceIgnoreState",
+            "YES"
+        ]
         app.launch()
         XCTAssertTrue(app.buttons["Create Launcher"].exists)
     }
@@ -36,7 +41,11 @@ final class LazyLauncherUITests: XCTestCase {
         // This measures how long it takes to launch your application.
         measure(metrics: [XCTApplicationLaunchMetric()]) {
             let app = XCUIApplication()
-            app.launchArguments = ["--ui-testing"]
+            app.launchArguments = [
+                "--ui-testing",
+                "-ApplePersistenceIgnoreState",
+                "YES"
+            ]
             app.launch()
         }
     }

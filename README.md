@@ -1,48 +1,91 @@
 # LazyLauncher
 
-LazyLauncher is a native, local-first macOS utility that keeps application shortcuts above normal windows and full-screen spaces. It is designed for the two or three applications you open constantly, without using the Dock.
+LazyLauncher is a native macOS utility for placing application shortcuts directly over your workspace. Launchers remain accessible above regular windows and full-screen Spaces, giving frequently used applications a dedicated control surface without relying on the Dock.
 
 <p align="center">
   <img src="docs/images/app-icon.png" width="128" alt="LazyLauncher app icon">
 </p>
 
-<p align="center">
-  <img src="docs/images/manager.png" width="850" alt="LazyLauncher profile manager">
-</p>
+## Why LazyLauncher
+
+The Dock is designed as a general application bar. LazyLauncher is designed for the smaller set of applications that must remain immediately accessible throughout a working session. It does not replace, modify, hide, or interfere with the macOS Dock; it adds a faster, freely positionable way to reach selected applications.
+
+- **Always within reach:** launchers stay above regular windows and full-screen applications.
+- **Less pointer travel:** place shortcuts beside the area where you actually work instead of moving to a fixed screen edge.
+- **Fewer interruptions:** recall an application without leaving the current full-screen workspace to reveal the Dock.
+- **Independent multi-display layouts:** every monitor keeps its own launcher positions.
+- **Focused workspaces:** profiles such as `Work`, `Development`, and `Music` show only the tools needed for that activity.
+- **Movable groups:** arrange launchers visually, group them, and move the entire arrangement while preserving relative positions.
+- **Direct application control:** open, restore, raise, or quit the linked application from the floating icon.
+- **Persistent layout:** launcher size, opacity, profile, group, and monitor position are restored between sessions.
+- **No duplicated configuration:** LazyLauncher automatically uses the official icon from the selected macOS application.
+- **Local-first operation:** no account, analytics, cloud service, AI model, advertising, or external API.
+
+LazyLauncher complements the Dock without changing any macOS system component or normal Dock behavior. It is most useful for applications that are opened or recalled repeatedly while other apps remain full screen.
 
 ## Features
 
-- Creates any number of launchers from applications in `/Applications`.
-- Uses the application's official installed icon automatically.
-- Shows a launcher on every connected display with an independent position per display.
-- Opens, restores, and raises the linked application.
-- Supports `Small` and `Medium` launcher sizes.
-- Offers per-widget `Off`, `Subtle`, and `Playful` visual effects.
-- Shows a thin green line while the linked application is running.
-- Groups launchers into a compact row; dragging one moves the whole group.
-- Stores separate launcher collections in user-created profiles.
-- Starts at login when enabled.
-- Sends no analytics or user data outside the Mac.
+- Unlimited application launchers created from `.app` bundles.
+- Floating panels visible across macOS Spaces, including full-screen Spaces.
+- One launcher copy per connected display with independent saved positions.
+- Application launch, activation, unhide, minimized-window restore, and raise behavior.
+- `Small` and `Medium` launcher sizes.
+- Mouse-adjustable opacity saved per widget.
+- `Off`, `Subtle`, and `Magnification` visual styles.
+- Dock-style magnification without a colored background or continuous animation.
+- Thin green running-state line beneath active applications.
+- Group and ungroup operations that preserve exact launcher positions.
+- User-defined profiles with immediate switching from the widget menu or manager.
+- Context-menu access to the manager, application reassignment, quitting, and widget removal.
+- Optional launch at login.
+- Automatic recovery when an application moves but retains its bundle identifier.
+- Reduce Motion support.
+- Local JSON configuration with migration from earlier FloatLaunch builds.
 
 ## Requirements
 
-- macOS 15.3 or later
-- Apple Silicon or Intel Mac supported by macOS 15
-- Xcode 16.4 or later for development
-- Accessibility permission for window discovery, restore, and raise
+- macOS 15.3 or later.
+- Apple Silicon or an Intel Mac supported by macOS 15.
+- Xcode 16.4 or later when installing from source.
+- Accessibility permission for precise window restoration and raising.
 
-## Use
+## Installation from source
+
+Prebuilt Developer ID releases are not available yet. The current version can be installed and run through Xcode:
+
+```bash
+git clone https://github.com/MaurizioPremici/LazyLauncher.git
+cd LazyLauncher
+open LazyLauncher.xcodeproj
+```
+
+In Xcode:
+
+1. Select the `LazyLauncher` scheme and the `My Mac` destination.
+2. Open **Signing & Capabilities** and select your Apple development team if Xcode requests a signing identity.
+3. Press **Run** or use `Command-R`.
+4. In macOS, open **System Settings → Privacy & Security → Accessibility** and enable LazyLauncher when precise window restoration is required.
+
+The first launch creates the local configuration at:
+
+```text
+~/Library/Application Support/LazyLauncher/configuration.json
+```
+
+## Usage
 
 1. Open LazyLauncher and select **Create Launcher…**.
 2. Choose an application from the Applications folder.
-3. Drag the new floating icon to the preferred position.
-4. Click the icon to open or restore its application.
-5. Right-click the icon for effects, size, grouping, reassignment, or removal.
+3. Drag the floating icon to the preferred position.
+4. Click the icon to open, restore, or bring its application forward.
+5. Right-click a widget to manage its application, appearance, group, or profile.
 
-The context menu contains:
+The widget menu provides:
 
 ```text
+Show Manager
 New Launcher…
+Profiles
 Open Application
 Reassign Application…
 Size
@@ -51,36 +94,32 @@ Size
 Effects
   Off
   Subtle
-  Playful
-Opacity [slider]
+  Magnification
+Opacity [mouse-adjustable slider]
 Group / Ungroup
 Quit Application
 Remove Widget
 ```
 
-**Group** links all ungrouped launchers in their current visual order without moving them. Dragging any member then moves the entire group while preserving the exact relative layout. **Ungroup** separates the launchers in place without closing applications or deleting launchers.
+`Quit Application` requests a normal macOS application termination and leaves the widget in place. `Remove Widget` removes only the selected launcher and does not terminate the linked application.
 
-**Opacity** is adjusted directly with the mouse and is saved per widget. **Quit Application** asks macOS to quit the linked application normally; it does not remove the widget. **Remove Widget** deletes only the selected launcher and leaves the linked application running.
+## Profiles and groups
 
-**Subtle** is the default effect: soft hover lift and glow, pressed feedback, a short launch pulse, and a fade when removing the widget. **Playful** uses only stronger Dock-style magnification and movement, without a colored glow or launch pulse. **Off** disables decorative animation. macOS Reduce Motion is always respected.
+Profiles maintain separate launcher collections for different activities. Switch profiles from the manager or directly from any widget's contextual menu.
 
-## Profiles
+`Group` links the currently ungrouped launchers in their existing visual order without moving them. Dragging one grouped launcher moves the complete arrangement. `Ungroup` separates the launchers while preserving their final coordinates.
 
-Use the profile picker in the manager window to create collections such as `Work`, `Music`, or `Development`. Only launchers from the active profile are visible. `Default` cannot be deleted.
+## Privacy and permissions
 
-## Accessibility permission
+LazyLauncher does not transmit data. Selected application paths, profile names, display positions, groups, sizes, opacity, and effect preferences remain on the Mac.
 
-LazyLauncher uses the macOS Accessibility API only when you ask it to inspect, restore, or raise another application's window. If needed, open:
+Accessibility permission is used only when the user requests application-window restoration or raising. LazyLauncher remains usable as a basic launcher without this permission.
 
-**System Settings → Privacy & Security → Accessibility**
-
-and enable LazyLauncher. The app remains useful as a basic launcher without this permission, but precise window control is unavailable.
+See [PRIVACY.md](PRIVACY.md) for the complete policy.
 
 ## Build and test
 
 ```bash
-git clone <repository-url>
-cd LazyLauncher
 xcodebuild test \
   -project LazyLauncher.xcodeproj \
   -scheme LazyLauncher \
@@ -88,11 +127,11 @@ xcodebuild test \
   CODE_SIGNING_ALLOWED=NO
 ```
 
-Open `LazyLauncher.xcodeproj` in Xcode for interactive development.
+GitHub Actions runs the same build and test suite for pushes and pull requests.
 
-## Distribution
+## Signed distribution
 
-The release helper expects a valid Apple Developer ID certificate and a `notarytool` Keychain profile:
+The release helper requires an Apple Developer ID certificate and a configured `notarytool` Keychain profile:
 
 ```bash
 export DEVELOPER_ID_APPLICATION='Developer ID Application: Your Name (TEAMID)'
@@ -100,8 +139,8 @@ export NOTARY_KEYCHAIN_PROFILE='LazyLauncher-notary'
 ./scripts/release.sh
 ```
 
-Credentials are read from the login Keychain and are never stored in this repository. See [PRIVACY.md](PRIVACY.md) and [CHANGELOG.md](CHANGELOG.md).
+The script archives, signs, notarizes, staples, verifies, packages, and generates a SHA-256 checksum. Credentials remain in the macOS Keychain and are never stored in the repository.
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+LazyLauncher is available under the MIT License. See [LICENSE](LICENSE).

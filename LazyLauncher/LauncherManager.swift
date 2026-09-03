@@ -128,11 +128,8 @@ final class LauncherManager: ObservableObject {
     }
 
     func activateProfile(id: UUID) {
-        guard
-            configuration.activeProfileID != id,
-            configuration.profiles.contains(where: { $0.id == id })
-        else { return }
-        configuration.activeProfileID = id
+        guard configuration.activeProfileID != id else { return }
+        guard configuration.activateProfile(id: id) else { return }
         profileDidChange()
     }
 
@@ -320,6 +317,12 @@ final class LauncherManager: ObservableObject {
             isRunning: isApplicationRunning(launcher),
             screenFrame: screen.visibleFrame,
             origin: initialPosition(for: launcher, screenID: screenID, screen: screen),
+            profiles: { [weak self] in self?.profiles ?? [] },
+            activeProfileID: { [weak self] in
+                self?.configuration.activeProfileID ?? launcher.profileID
+            },
+            onShowManager: { ManagerWindowPresenter.shared.show() },
+            onProfileSelect: { [weak self] in self?.activateProfile(id: $0) },
             onActivate: { [weak self] in self?.activateLauncher(id: launcher.id) },
             onReassign: { [weak self] in self?.reassignLauncher(id: launcher.id) },
             onSizeChange: { [weak self] in self?.setSize($0, for: launcher.id) },

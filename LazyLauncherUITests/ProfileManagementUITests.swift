@@ -8,10 +8,17 @@ final class ProfileManagementUITests: XCTestCase {
     @MainActor
     func testCreatesProfile() throws {
         let app = XCUIApplication()
-        app.launchArguments = ["--ui-testing", "--reset-configuration"]
+        app.launchArguments = [
+            "--ui-testing",
+            "--reset-configuration",
+            "-ApplePersistenceIgnoreState",
+            "YES"
+        ]
         app.launch()
 
-        app.buttons["Add Profile"].click()
+        let addProfile = app.buttons["Add Profile"]
+        XCTAssertTrue(addProfile.waitForExistence(timeout: 5))
+        addProfile.click()
         let field = app.textFields["Profile Name"]
         XCTAssertTrue(field.waitForExistence(timeout: 2))
         field.typeText("Development")

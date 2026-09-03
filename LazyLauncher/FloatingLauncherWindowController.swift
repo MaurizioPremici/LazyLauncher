@@ -14,6 +14,10 @@ final class FloatingLauncherWindowController: NSWindowController {
         isRunning: Bool,
         screenFrame: NSRect,
         origin: NSPoint,
+        profiles: @escaping @MainActor () -> [ProfileRecord],
+        activeProfileID: @escaping @MainActor () -> UUID,
+        onShowManager: @escaping @MainActor () -> Void,
+        onProfileSelect: @escaping @MainActor (UUID) -> Void,
         onActivate: @escaping @MainActor () -> Void,
         onReassign: @escaping @MainActor () -> Void,
         onSizeChange: @escaping @MainActor (LauncherSize) -> Void,
@@ -39,6 +43,10 @@ final class FloatingLauncherWindowController: NSWindowController {
             effectStyle: effectStyle,
             isRunning: isRunning,
             screenFrame: screenFrame,
+            profiles: profiles,
+            activeProfileID: activeProfileID,
+            onShowManager: onShowManager,
+            onProfileSelect: onProfileSelect,
             onActivate: onActivate,
             onReassign: onReassign,
             onSizeChange: onSizeChange,
@@ -148,6 +156,10 @@ private final class LauncherIconView: NSView {
     private let imageView: NSImageView
     private let runningIndicator: NSView
 
+    private let profiles: @MainActor () -> [ProfileRecord]
+    private let activeProfileID: @MainActor () -> UUID
+    private let onShowManager: @MainActor () -> Void
+    private let onProfileSelect: @MainActor (UUID) -> Void
     private let onActivate: @MainActor () -> Void
     private let onReassign: @MainActor () -> Void
     private let onSizeChange: @MainActor (LauncherSize) -> Void
@@ -178,6 +190,10 @@ private final class LauncherIconView: NSView {
         effectStyle: LauncherEffectStyle,
         isRunning: Bool,
         screenFrame: NSRect,
+        profiles: @escaping @MainActor () -> [ProfileRecord],
+        activeProfileID: @escaping @MainActor () -> UUID,
+        onShowManager: @escaping @MainActor () -> Void,
+        onProfileSelect: @escaping @MainActor (UUID) -> Void,
         onActivate: @escaping @MainActor () -> Void,
         onReassign: @escaping @MainActor () -> Void,
         onSizeChange: @escaping @MainActor (LauncherSize) -> Void,
@@ -200,6 +216,10 @@ private final class LauncherIconView: NSView {
         self.effectStyle = effectStyle
         self.isRunning = isRunning
         self.screenFrame = screenFrame
+        self.profiles = profiles
+        self.activeProfileID = activeProfileID
+        self.onShowManager = onShowManager
+        self.onProfileSelect = onProfileSelect
         self.onActivate = onActivate
         self.onReassign = onReassign
         self.onSizeChange = onSizeChange
@@ -331,7 +351,22 @@ private final class LauncherIconView: NSView {
 
     private func createContextMenu() -> NSMenu {
         let menu = NSMenu()
+        menu.addItem(item("Show Manager", #selector(showManager)))
         menu.addItem(item("New Launcher…", #selector(createNewLauncher)))
+
+        let profilesItem = NSMenuItem(title: "Profiles", action: nil, keyEquivalent: "")
+        let profilesMenu = NSMenu()
+        let selectedProfileID = activeProfileID()
+        for profile in profiles() {
+            let profileItem = item(profile.name, #selector(selectProfile(_:)))
+            profileItem.representedObject = profile.id.uuidString
+            profileItem.state = profile.id == selectedProfileID ? .on : .off
+            profilesMenu.addItem(profileItem)
+        }
+        menu.setSubmenu(profilesMenu, for: profilesItem)
+        menu.addItem(profilesItem)
+
+        menu.addItem(.separator())
         menu.addItem(item("Open Application", #selector(openApplication)))
         menu.addItem(.separator())
         menu.addItem(item("Reassign Application…", #selector(reassignApplication)))
@@ -354,7 +389,7 @@ private final class LauncherIconView: NSView {
             switch style {
             case .off: selector = #selector(selectEffectsOff)
             case .subtle: selector = #selector(selectEffectsSubtle)
-            case .playful: selector = #selector(selectEffectsPlayful)
+            case .magnification: selector = #selector(selectEffectsMagnification)
             }
             let styleItem = item(style.title, selector)
             styleItem.state = effectStyle == style ? .on : .off
@@ -416,6 +451,14 @@ private final class LauncherIconView: NSView {
             LauncherManager.shared.createLauncherFromPicker()
         }
     }
+    @objc private func showManager() { onShowManager() }
+    @objc private func selectProfile(_ sender: NSMenuItem) {
+        guard
+            let value = sender.representedObject as? String,
+            let profileID = UUID(uuidString: value)
+        else { return }
+        onProfileSelect(profileID)
+    }
     @objc private func openApplication() { onActivate() }
     @objc private func reassignApplication() { onReassign() }
     @objc private func selectSmallSize() { onSizeChange(.small) }
@@ -426,7 +469,7 @@ private final class LauncherIconView: NSView {
     }
     @objc private func selectEffectsOff() { selectEffectStyle(.off) }
     @objc private func selectEffectsSubtle() { selectEffectStyle(.subtle) }
-    @objc private func selectEffectsPlayful() { selectEffectStyle(.playful) }
+    @objc private func selectEffectsMagnification() { selectEffectStyle(.magnification) }
     @objc private func group() { onGroup() }
     @objc private func ungroup() { onUngroup() }
     @objc private func quitApplication() { onQuit() }
@@ -481,11 +524,11 @@ private final class LauncherIconView: NSView {
         let scale: CGFloat
         let lift: CGFloat
         if isPressed {
-            scale = effectStyle == .playful ? 0.88 : 0.94
+            scale = effectStyle == .magnification ? 0.96 : 0.94
             lift = 0
         } else if isHovered {
-            scale = effectStyle == .playful ? 1.12 : 1.07
-            lift = effectStyle == .playful ? 5 : 3
+            scale = effectStyle.hoverScale
+            lift = effectStyle == .magnification ? 5 : 3
         } else {
             scale = 1
             lift = 0
@@ -495,7 +538,7 @@ private final class LauncherIconView: NSView {
         transform = CATransform3DTranslate(transform, 0, lift, 0)
         if animated {
             let animation = CABasicAnimation(keyPath: "transform")
-            animation.duration = effectStyle == .playful ? 0.18 : 0.14
+            animation.duration = effectStyle == .magnification ? 0.2 : 0.14
             animation.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
             animation.fromValue = layer.presentation()?.transform ?? layer.transform
             animation.toValue = transform
@@ -555,7 +598,7 @@ private final class LauncherIconView: NSView {
         guard effectStyle != .off else { return 0 }
         let duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
             ? 0.12
-            : (effectStyle == .playful ? 0.22 : 0.16)
+            : (effectStyle == .magnification ? 0.2 : 0.16)
         guard let layer else { return 0 }
 
         let fade = CABasicAnimation(keyPath: "opacity")
@@ -568,7 +611,7 @@ private final class LauncherIconView: NSView {
         if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             let shrink = CABasicAnimation(keyPath: "transform.scale")
             shrink.fromValue = 1
-            shrink.toValue = effectStyle == .playful ? 0.55 : 0.72
+            shrink.toValue = effectStyle == .magnification ? 0.62 : 0.72
             shrink.duration = duration
             shrink.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
             layer.add(shrink, forKey: "remove-scale")

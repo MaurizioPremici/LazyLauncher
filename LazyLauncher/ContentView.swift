@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 
 struct ContentView: View {
+    @Environment(\.openWindow) private var openWindow
     @ObservedObject var manager: LauncherManager
     @ObservedObject var loginItem: LoginItemController
     @State private var editor: ProfileEditor?
@@ -31,6 +32,11 @@ struct ContentView: View {
             }
         } message: {
             Text("This also removes the launchers stored in this profile. Linked applications are not affected.")
+        }
+        .onAppear {
+            ManagerWindowPresenter.shared.register {
+                openWindow(id: "manager")
+            }
         }
     }
 

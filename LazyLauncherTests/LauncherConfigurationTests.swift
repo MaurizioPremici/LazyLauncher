@@ -19,6 +19,24 @@ struct LauncherConfigurationTests {
     }
 
     @Test
+    func activatesOnlyAnExistingProfile() throws {
+        var configuration = LauncherConfiguration.empty
+        let originalID = configuration.activeProfileID
+        let createdWork = configuration.createProfile(named: "Work")
+        let work = try #require(createdWork)
+
+        let activatedOriginal = configuration.activateProfile(id: originalID)
+        #expect(activatedOriginal)
+        #expect(configuration.activeProfileID == originalID)
+        let activatedMissing = configuration.activateProfile(id: UUID())
+        #expect(!activatedMissing)
+        #expect(configuration.activeProfileID == originalID)
+        let activatedWork = configuration.activateProfile(id: work.id)
+        #expect(activatedWork)
+        #expect(configuration.activeProfileID == work.id)
+    }
+
+    @Test
     func groupAndUngroupPreserveLaunchers() throws {
         var configuration = LauncherConfiguration.empty
         let profileID = configuration.activeProfileID
@@ -120,10 +138,24 @@ struct LauncherConfigurationTests {
     }
 
     @Test
-    func playfulUsesMotionWithoutColoredFeedback() {
-        #expect(LauncherEffectStyle.playful.usesGlow == false)
-        #expect(LauncherEffectStyle.playful.usesLaunchPulse == false)
+    func magnificationUsesStrongMotionWithoutColoredFeedback() {
+        #expect(LauncherEffectStyle.magnification.usesGlow == false)
+        #expect(LauncherEffectStyle.magnification.usesLaunchPulse == false)
+        #expect(LauncherEffectStyle.magnification.hoverScale == 1.22)
         #expect(LauncherEffectStyle.subtle.usesGlow == true)
         #expect(LauncherEffectStyle.subtle.usesLaunchPulse == true)
+    }
+
+    @Test
+    func legacyPlayfulStyleMigratesToMagnification() throws {
+        let legacy = Data("\"playful\"".utf8)
+        let decoded = try JSONDecoder().decode(
+            LauncherEffectStyle.self,
+            from: legacy
+        )
+        let encoded = try JSONEncoder().encode(decoded)
+
+        #expect(decoded == .magnification)
+        #expect(String(decoding: encoded, as: UTF8.self) == "\"magnification\"")
     }
 }

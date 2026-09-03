@@ -8,18 +8,46 @@ struct SavedPosition: Codable, Equatable {
 enum LauncherEffectStyle: String, Codable, CaseIterable, Equatable {
     case off
     case subtle
-    case playful
+    case magnification
 
     var title: String {
         switch self {
         case .off: return "Off"
         case .subtle: return "Subtle"
-        case .playful: return "Playful"
+        case .magnification: return "Magnification"
         }
     }
 
     var usesGlow: Bool { self == .subtle }
     var usesLaunchPulse: Bool { self == .subtle }
+
+    var hoverScale: CGFloat {
+        switch self {
+        case .off: return 1
+        case .subtle: return 1.07
+        case .magnification: return 1.22
+        }
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let value = try container.decode(String.self)
+        switch value {
+        case Self.off.rawValue: self = .off
+        case Self.subtle.rawValue: self = .subtle
+        case Self.magnification.rawValue, "playful": self = .magnification
+        default:
+            throw DecodingError.dataCorruptedError(
+                in: container,
+                debugDescription: "Unknown launcher effect style: \(value)"
+            )
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
+    }
 }
 
 struct ProfileRecord: Codable, Identifiable, Equatable {
@@ -172,6 +200,12 @@ struct LauncherConfiguration: Codable, Equatable {
         }
 
         profiles[index].name = name
+        return true
+    }
+
+    mutating func activateProfile(id: UUID) -> Bool {
+        guard profiles.contains(where: { $0.id == id }) else { return false }
+        activeProfileID = id
         return true
     }
 
