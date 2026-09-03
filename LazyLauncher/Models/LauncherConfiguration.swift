@@ -5,6 +5,20 @@ struct SavedPosition: Codable, Equatable {
     var y: Double
 }
 
+enum LauncherEffectStyle: String, Codable, CaseIterable, Equatable {
+    case off
+    case subtle
+    case playful
+
+    var title: String {
+        switch self {
+        case .off: return "Off"
+        case .subtle: return "Subtle"
+        case .playful: return "Playful"
+        }
+    }
+}
+
 struct ProfileRecord: Codable, Identifiable, Equatable {
     let id: UUID
     var name: String
@@ -29,6 +43,7 @@ struct LauncherRecord: Codable, Identifiable, Equatable {
     var groupID: UUID?
     var groupOrder: Int?
     var opacity: Double
+    var effectStyle: LauncherEffectStyle
 
     init(
         id: UUID = UUID(),
@@ -39,7 +54,8 @@ struct LauncherRecord: Codable, Identifiable, Equatable {
         positions: [String: SavedPosition] = [:],
         groupID: UUID? = nil,
         groupOrder: Int? = nil,
-        opacity: Double = 1
+        opacity: Double = 1,
+        effectStyle: LauncherEffectStyle = .subtle
     ) {
         self.id = id
         self.profileID = profileID
@@ -50,6 +66,7 @@ struct LauncherRecord: Codable, Identifiable, Equatable {
         self.groupID = groupID
         self.groupOrder = groupOrder
         self.opacity = Self.clampedOpacity(opacity)
+        self.effectStyle = effectStyle
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -62,6 +79,7 @@ struct LauncherRecord: Codable, Identifiable, Equatable {
         case groupID
         case groupOrder
         case opacity
+        case effectStyle
     }
 
     init(from decoder: Decoder) throws {
@@ -77,6 +95,10 @@ struct LauncherRecord: Codable, Identifiable, Equatable {
         opacity = Self.clampedOpacity(
             try container.decodeIfPresent(Double.self, forKey: .opacity) ?? 1
         )
+        effectStyle = try container.decodeIfPresent(
+            LauncherEffectStyle.self,
+            forKey: .effectStyle
+        ) ?? .subtle
     }
 
     static func clampedOpacity(_ value: Double) -> Double {
@@ -93,7 +115,7 @@ struct LauncherRecord: Codable, Identifiable, Equatable {
 }
 
 struct LauncherConfiguration: Codable, Equatable {
-    static let currentSchemaVersion = 3
+    static let currentSchemaVersion = 4
 
     var schemaVersion: Int
     var activeProfileID: UUID

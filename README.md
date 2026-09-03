@@ -17,6 +17,8 @@ LazyLauncher is a native, local-first macOS utility that keeps application short
 - Shows a launcher on every connected display with an independent position per display.
 - Opens, restores, and raises the linked application.
 - Supports `Small` and `Medium` launcher sizes.
+- Offers per-widget `Off`, `Subtle`, and `Playful` visual effects.
+- Shows a small indicator while the linked application is running.
 - Groups launchers into a compact row; dragging one moves the whole group.
 - Stores separate launcher collections in user-created profiles.
 - Starts at login when enabled.
@@ -35,7 +37,7 @@ LazyLauncher is a native, local-first macOS utility that keeps application short
 2. Choose an application from the Applications folder.
 3. Drag the new floating icon to the preferred position.
 4. Click the icon to open or restore its application.
-5. Right-click the icon for windows, size, grouping, reassignment, or removal.
+5. Right-click the icon for effects, size, grouping, reassignment, or removal.
 
 The context menu contains:
 
@@ -46,6 +48,10 @@ Reassign Application…
 Size
   Small
   Medium
+Effects
+  Off
+  Subtle
+  Playful
 Opacity [slider]
 Group / Ungroup
 Quit Application
@@ -55,6 +61,8 @@ Remove Widget
 **Group** links all ungrouped launchers in their current visual order without moving them. Dragging any member then moves the entire group while preserving the exact relative layout. **Ungroup** separates the launchers in place without closing applications or deleting launchers.
 
 **Opacity** is adjusted directly with the mouse and is saved per widget. **Quit Application** asks macOS to quit the linked application normally; it does not remove the widget. **Remove Widget** deletes only the selected launcher and leaves the linked application running.
+
+**Subtle** is the default effect: soft hover lift and glow, pressed feedback, a short launch pulse, and a fade when removing the widget. **Playful** uses stronger motion, while **Off** disables decorative animation. macOS Reduce Motion is always respected.
 
 ## Profiles
 

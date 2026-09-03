@@ -83,4 +83,39 @@ struct LauncherConfigurationTests {
 
         #expect(configuration.opacity == LauncherRecord.minimumOpacity)
     }
+
+    @Test
+    func visualEffectsDefaultToSubtleWhenMissingFromSavedData() throws {
+        let id = UUID()
+        let profileID = UUID()
+        let json = """
+        {
+          "id": "\(id.uuidString)",
+          "profileID": "\(profileID.uuidString)",
+          "applicationPath": "/Applications/Example.app",
+          "size": "medium",
+          "positions": {},
+          "opacity": 1
+        }
+        """
+
+        let launcher = try JSONDecoder().decode(
+            LauncherRecord.self,
+            from: Data(json.utf8)
+        )
+
+        #expect(launcher.effectStyle == .subtle)
+    }
+
+    @Test
+    func visualEffectStylesRoundTrip() throws {
+        for style in LauncherEffectStyle.allCases {
+            let data = try JSONEncoder().encode(style)
+            let decoded = try JSONDecoder().decode(
+                LauncherEffectStyle.self,
+                from: data
+            )
+            #expect(decoded == style)
+        }
+    }
 }

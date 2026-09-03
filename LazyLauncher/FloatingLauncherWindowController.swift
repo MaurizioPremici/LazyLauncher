@@ -10,12 +10,15 @@ final class FloatingLauncherWindowController: NSWindowController {
         displayName: String,
         size: LauncherSize,
         opacity: Double,
+        effectStyle: LauncherEffectStyle,
+        isRunning: Bool,
         screenFrame: NSRect,
         origin: NSPoint,
         onActivate: @escaping @MainActor () -> Void,
         onReassign: @escaping @MainActor () -> Void,
         onSizeChange: @escaping @MainActor (LauncherSize) -> Void,
         onOpacityChange: @escaping @MainActor (Double) -> Void,
+        onEffectStyleChange: @escaping @MainActor (LauncherEffectStyle) -> Void,
         canGroup: @escaping @MainActor () -> Bool,
         isGrouped: @escaping @MainActor () -> Bool,
         onGroup: @escaping @MainActor () -> Void,
@@ -33,11 +36,14 @@ final class FloatingLauncherWindowController: NSWindowController {
             displayName: displayName,
             launcherSize: size,
             launcherOpacity: opacity,
+            effectStyle: effectStyle,
+            isRunning: isRunning,
             screenFrame: screenFrame,
             onActivate: onActivate,
             onReassign: onReassign,
             onSizeChange: onSizeChange,
             onOpacityChange: onOpacityChange,
+            onEffectStyleChange: onEffectStyleChange,
             canGroup: canGroup,
             isGrouped: isGrouped,
             onGroup: onGroup,
@@ -104,6 +110,19 @@ final class FloatingLauncherWindowController: NSWindowController {
         launcherView.updateOpacity(opacity)
     }
 
+    func updateEffectStyle(_ style: LauncherEffectStyle) {
+        launcherView.updateEffectStyle(style)
+    }
+
+    func updateRunningState(_ isRunning: Bool) {
+        launcherView.updateRunningState(isRunning)
+    }
+
+    @discardableResult
+    func animateRemoval() -> TimeInterval {
+        launcherView.animateRemoval()
+    }
+
     func setOrigin(_ origin: NSPoint) {
         window?.setFrameOrigin(origin)
     }
@@ -123,13 +142,17 @@ private final class LauncherIconView: NSView {
     private var displayName: String
     private var launcherSize: LauncherSize
     private var launcherOpacity: Double
+    private var effectStyle: LauncherEffectStyle
+    private var isRunning: Bool
     private var screenFrame: NSRect
     private let imageView: NSImageView
+    private let runningIndicator: NSView
 
     private let onActivate: @MainActor () -> Void
     private let onReassign: @MainActor () -> Void
     private let onSizeChange: @MainActor (LauncherSize) -> Void
     private let onOpacityChange: @MainActor (Double) -> Void
+    private let onEffectStyleChange: @MainActor (LauncherEffectStyle) -> Void
     private let canGroup: @MainActor () -> Bool
     private let isGrouped: @MainActor () -> Bool
     private let onGroup: @MainActor () -> Void
@@ -142,6 +165,8 @@ private final class LauncherIconView: NSView {
 
     private var lastMouseLocation = NSPoint.zero
     private var didDrag = false
+    private var isHovered = false
+    private var isPressed = false
     private var tracking: NSTrackingArea?
 
     init(
@@ -150,11 +175,14 @@ private final class LauncherIconView: NSView {
         displayName: String,
         launcherSize: LauncherSize,
         launcherOpacity: Double,
+        effectStyle: LauncherEffectStyle,
+        isRunning: Bool,
         screenFrame: NSRect,
         onActivate: @escaping @MainActor () -> Void,
         onReassign: @escaping @MainActor () -> Void,
         onSizeChange: @escaping @MainActor (LauncherSize) -> Void,
         onOpacityChange: @escaping @MainActor (Double) -> Void,
+        onEffectStyleChange: @escaping @MainActor (LauncherEffectStyle) -> Void,
         canGroup: @escaping @MainActor () -> Bool,
         isGrouped: @escaping @MainActor () -> Bool,
         onGroup: @escaping @MainActor () -> Void,
@@ -169,11 +197,14 @@ private final class LauncherIconView: NSView {
         self.displayName = displayName
         self.launcherSize = launcherSize
         self.launcherOpacity = launcherOpacity
+        self.effectStyle = effectStyle
+        self.isRunning = isRunning
         self.screenFrame = screenFrame
         self.onActivate = onActivate
         self.onReassign = onReassign
         self.onSizeChange = onSizeChange
         self.onOpacityChange = onOpacityChange
+        self.onEffectStyleChange = onEffectStyleChange
         self.canGroup = canGroup
         self.isGrouped = isGrouped
         self.onGroup = onGroup
@@ -184,15 +215,27 @@ private final class LauncherIconView: NSView {
         self.onDragBy = onDragBy
         self.onDragEnded = onDragEnded
         imageView = NSImageView(frame: frame)
+        runningIndicator = NSView(frame: .zero)
         super.init(frame: frame)
 
         wantsLayer = true
-        layer?.anchorPoint = CGPoint(x: 0.5, y: 0.5)
+        imageView.wantsLayer = true
         imageView.imageScaling = .scaleProportionallyUpOrDown
         imageView.autoresizingMask = [.width, .height]
         imageView.toolTip = displayName
         addSubview(imageView)
+        runningIndicator.wantsLayer = true
+        runningIndicator.layer?.backgroundColor = NSColor.systemGreen.cgColor
+        runningIndicator.layer?.borderColor = NSColor.black.withAlphaComponent(0.3).cgColor
+        runningIndicator.layer?.borderWidth = 0.5
+        runningIndicator.layer?.shadowColor = NSColor.black.cgColor
+        runningIndicator.layer?.shadowOpacity = 0.35
+        runningIndicator.layer?.shadowRadius = 1.5
+        runningIndicator.layer?.shadowOffset = .zero
+        addSubview(runningIndicator)
         updateIcon()
+        updateIndicatorLayout()
+        updateRunningState(isRunning)
     }
 
     required init?(coder: NSCoder) {
@@ -221,6 +264,7 @@ private final class LauncherIconView: NSView {
     override func mouseDown(with event: NSEvent) {
         lastMouseLocation = NSEvent.mouseLocation
         didDrag = false
+        setPressed(true)
     }
 
     override func mouseDragged(with event: NSEvent) {
@@ -232,14 +276,17 @@ private final class LauncherIconView: NSView {
         lastMouseLocation = current
         if abs(delta.x) > 0.2 || abs(delta.y) > 0.2 { didDrag = true }
         guard didDrag else { return }
+        setPressed(false)
         setHovered(false)
         onDragBy(delta)
     }
 
     override func mouseUp(with event: NSEvent) {
+        setPressed(false)
         if didDrag {
             onDragEnded()
         } else {
+            animateLaunchFeedback()
             onActivate()
         }
     }
@@ -264,6 +311,7 @@ private final class LauncherIconView: NSView {
         launcherSize = size
         frame = NSRect(origin: .zero, size: NSSize(width: size.points, height: size.points))
         imageView.frame = bounds
+        updateIndicatorLayout()
         updateTrackingAreas()
     }
 
@@ -271,6 +319,16 @@ private final class LauncherIconView: NSView {
 
     func updateOpacity(_ opacity: Double) {
         launcherOpacity = LauncherRecord.clampedOpacity(opacity)
+    }
+
+    func updateEffectStyle(_ style: LauncherEffectStyle) {
+        effectStyle = style
+        applyInteractionAppearance(animated: false)
+    }
+
+    func updateRunningState(_ running: Bool) {
+        isRunning = running
+        runningIndicator.isHidden = !running
     }
 
     private func createContextMenu() -> NSMenu {
@@ -290,6 +348,22 @@ private final class LauncherIconView: NSView {
         sizeMenu.addItem(medium)
         menu.setSubmenu(sizeMenu, for: sizeItem)
         menu.addItem(sizeItem)
+
+        let effectsItem = NSMenuItem(title: "Effects", action: nil, keyEquivalent: "")
+        let effectsMenu = NSMenu()
+        for style in LauncherEffectStyle.allCases {
+            let selector: Selector
+            switch style {
+            case .off: selector = #selector(selectEffectsOff)
+            case .subtle: selector = #selector(selectEffectsSubtle)
+            case .playful: selector = #selector(selectEffectsPlayful)
+            }
+            let styleItem = item(style.title, selector)
+            styleItem.state = effectStyle == style ? .on : .off
+            effectsMenu.addItem(styleItem)
+        }
+        menu.setSubmenu(effectsMenu, for: effectsItem)
+        menu.addItem(effectsItem)
 
         let opacityItem = NSMenuItem()
         opacityItem.view = makeOpacityControl()
@@ -352,10 +426,19 @@ private final class LauncherIconView: NSView {
         launcherOpacity = LauncherRecord.clampedOpacity(sender.doubleValue)
         onOpacityChange(launcherOpacity)
     }
+    @objc private func selectEffectsOff() { selectEffectStyle(.off) }
+    @objc private func selectEffectsSubtle() { selectEffectStyle(.subtle) }
+    @objc private func selectEffectsPlayful() { selectEffectStyle(.playful) }
     @objc private func group() { onGroup() }
     @objc private func ungroup() { onUngroup() }
     @objc private func quitApplication() { onQuit() }
     @objc private func removeWidget() { onRemove() }
+
+    private func selectEffectStyle(_ style: LauncherEffectStyle) {
+        updateEffectStyle(style)
+        onEffectStyleChange(style)
+    }
+
     private func updateIcon() {
         if let applicationURL {
             imageView.image = NSWorkspace.shared.icon(forFile: applicationURL.path)
@@ -370,22 +453,139 @@ private final class LauncherIconView: NSView {
     }
 
     private func setHovered(_ hovered: Bool) {
+        isHovered = hovered
+        applyInteractionAppearance(animated: true)
+    }
+
+    private func setPressed(_ pressed: Bool) {
+        isPressed = pressed
+        applyInteractionAppearance(animated: true)
+    }
+
+    private func applyInteractionAppearance(animated: Bool) {
         guard let layer else { return }
-        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-            imageView.animator().alphaValue = hovered ? 0.82 : 1
+        let baseAlpha: CGFloat = applicationURL == nil ? 0.75 : 1
+
+        if effectStyle == .off {
+            layer.transform = CATransform3DIdentity
+            imageView.alphaValue = baseAlpha
+            imageView.layer?.shadowOpacity = 0
             return
         }
 
-        let animation = CABasicAnimation(keyPath: "transform")
-        animation.duration = 0.14
-        animation.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-        animation.fromValue = layer.presentation()?.transform ?? layer.transform
-        let scale: CGFloat = hovered ? 1.07 : 1
-        let lift: CGFloat = hovered ? 3 : 0
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            layer.transform = CATransform3DIdentity
+            imageView.alphaValue = isPressed ? baseAlpha * 0.7 : (isHovered ? baseAlpha * 0.84 : baseAlpha)
+            imageView.layer?.shadowOpacity = 0
+            return
+        }
+
+        let scale: CGFloat
+        let lift: CGFloat
+        if isPressed {
+            scale = effectStyle == .playful ? 0.88 : 0.94
+            lift = 0
+        } else if isHovered {
+            scale = effectStyle == .playful ? 1.12 : 1.07
+            lift = effectStyle == .playful ? 5 : 3
+        } else {
+            scale = 1
+            lift = 0
+        }
+
         var transform = CATransform3DMakeScale(scale, scale, 1)
         transform = CATransform3DTranslate(transform, 0, lift, 0)
+        if animated {
+            let animation = CABasicAnimation(keyPath: "transform")
+            animation.duration = effectStyle == .playful ? 0.18 : 0.14
+            animation.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            animation.fromValue = layer.presentation()?.transform ?? layer.transform
+            animation.toValue = transform
+            layer.add(animation, forKey: "interaction")
+        }
         layer.transform = transform
-        animation.toValue = transform
-        layer.add(animation, forKey: "hover")
+        imageView.alphaValue = baseAlpha
+        imageView.layer?.shadowColor = NSColor.controlAccentColor.cgColor
+        imageView.layer?.shadowOpacity = isHovered ? (effectStyle == .playful ? 0.6 : 0.38) : 0
+        imageView.layer?.shadowRadius = effectStyle == .playful ? 12 : 8
+        imageView.layer?.shadowOffset = .zero
+    }
+
+    private func animateLaunchFeedback() {
+        guard effectStyle != .off, let layer else { return }
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.12
+                imageView.animator().alphaValue = 0.68
+            } completionHandler: { [weak self] in
+                self?.applyInteractionAppearance(animated: true)
+            }
+            return
+        }
+
+        let ring = CAShapeLayer()
+        ring.frame = bounds
+        ring.path = CGPath(
+            roundedRect: bounds.insetBy(dx: 2, dy: 2),
+            cornerWidth: bounds.width * 0.22,
+            cornerHeight: bounds.height * 0.22,
+            transform: nil
+        )
+        ring.fillColor = NSColor.clear.cgColor
+        ring.strokeColor = NSColor.controlAccentColor.cgColor
+        ring.lineWidth = effectStyle == .playful ? 3 : 2
+        layer.insertSublayer(ring, below: imageView.layer)
+
+        let scale = CABasicAnimation(keyPath: "transform.scale")
+        scale.fromValue = 0.82
+        scale.toValue = effectStyle == .playful ? 1.45 : 1.25
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = 0.9
+        fade.toValue = 0
+        let group = CAAnimationGroup()
+        group.animations = [scale, fade]
+        group.duration = effectStyle == .playful ? 0.42 : 0.3
+        group.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        CATransaction.begin()
+        CATransaction.setCompletionBlock { ring.removeFromSuperlayer() }
+        ring.add(group, forKey: "launch")
+        CATransaction.commit()
+    }
+
+    @discardableResult
+    func animateRemoval() -> TimeInterval {
+        guard effectStyle != .off else { return 0 }
+        let duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            ? 0.12
+            : (effectStyle == .playful ? 0.22 : 0.16)
+        guard let layer else { return 0 }
+
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = layer.presentation()?.opacity ?? layer.opacity
+        fade.toValue = 0
+        fade.duration = duration
+        layer.opacity = 0
+        layer.add(fade, forKey: "remove-opacity")
+
+        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            let shrink = CABasicAnimation(keyPath: "transform.scale")
+            shrink.fromValue = 1
+            shrink.toValue = effectStyle == .playful ? 0.55 : 0.72
+            shrink.duration = duration
+            shrink.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            layer.add(shrink, forKey: "remove-scale")
+        }
+        return duration
+    }
+
+    private func updateIndicatorLayout() {
+        let diameter: CGFloat = launcherSize == .small ? 6 : 8
+        runningIndicator.frame = NSRect(
+            x: (bounds.width - diameter) / 2,
+            y: 2,
+            width: diameter,
+            height: diameter
+        )
+        runningIndicator.layer?.cornerRadius = diameter / 2
     }
 }

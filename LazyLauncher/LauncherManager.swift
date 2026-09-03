@@ -70,7 +70,7 @@ final class LauncherManager: ObservableObject {
                 object: nil,
                 queue: .main
             ) { [weak self] _ in
-                Task { @MainActor [weak self] in self?.objectWillChange.send() }
+                Task { @MainActor [weak self] in self?.refreshRunningStates() }
             })
         }
     }
@@ -189,6 +189,13 @@ final class LauncherManager: ObservableObject {
         save()
     }
 
+    func setEffectStyle(_ style: LauncherEffectStyle, for launcherID: UUID) {
+        guard let index = launcherIndex(launcherID) else { return }
+        configuration.launchers[index].effectStyle = style
+        controllers[launcherID]?.values.forEach { $0.updateEffectStyle(style) }
+        save()
+    }
+
     func canGroup(_ launcherID: UUID) -> Bool {
         guard
             let index = launcherIndex(launcherID),
@@ -226,6 +233,19 @@ final class LauncherManager: ObservableObject {
     }
 
     func removeLauncher(id: UUID) {
+        let duration = controllers[id]?.values
+            .map { $0.animateRemoval() }
+            .max() ?? 0
+        guard duration > 0 else {
+            removeLauncherImmediately(id: id)
+            return
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + duration) { [weak self] in
+            self?.removeLauncherImmediately(id: id)
+        }
+    }
+
+    private func removeLauncherImmediately(id: UUID) {
         let groupID = launcherIndex(id).flatMap { configuration.launchers[$0].groupID }
         controllers[id]?.values.forEach { $0.close() }
         controllers[id] = nil
@@ -296,12 +316,15 @@ final class LauncherManager: ObservableObject {
             displayName: launcher.applicationName,
             size: launcher.size,
             opacity: launcher.opacity,
+            effectStyle: launcher.effectStyle,
+            isRunning: isApplicationRunning(launcher),
             screenFrame: screen.visibleFrame,
             origin: initialPosition(for: launcher, screenID: screenID, screen: screen),
             onActivate: { [weak self] in self?.activateLauncher(id: launcher.id) },
             onReassign: { [weak self] in self?.reassignLauncher(id: launcher.id) },
             onSizeChange: { [weak self] in self?.setSize($0, for: launcher.id) },
             onOpacityChange: { [weak self] in self?.setOpacity($0, for: launcher.id) },
+            onEffectStyleChange: { [weak self] in self?.setEffectStyle($0, for: launcher.id) },
             canGroup: { [weak self] in self?.canGroup(launcher.id) ?? false },
             isGrouped: { [weak self] in
                 guard let self, let index = self.launcherIndex(launcher.id) else { return false }
@@ -320,6 +343,16 @@ final class LauncherManager: ObservableObject {
         )
         controller.showLauncher()
         return controller
+    }
+
+    private func refreshRunningStates() {
+        for launcher in launchers {
+            let running = isApplicationRunning(launcher)
+            controllers[launcher.id]?.values.forEach {
+                $0.updateRunningState(running)
+            }
+        }
+        objectWillChange.send()
     }
 
     private func moveLauncher(id: UUID, screenID: String, by requestedDelta: NSPoint) {

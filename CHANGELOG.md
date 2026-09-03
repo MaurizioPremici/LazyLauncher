@@ -19,6 +19,8 @@ All notable changes to LazyLauncher are documented in this file. The format foll
 - Per-widget opacity slider controlled directly with the mouse.
 - `Quit Application` action that leaves the widget in place.
 - `Remove Widget` action that leaves the linked application running.
+- Per-widget `Off`, `Subtle`, and `Playful` visual effects.
+- Running-application indicator and Reduce Motion-aware feedback.
 - Login item, menu-bar controls, local configuration migration, and visible error states.
 - Automated tests, GitHub Actions workflow, privacy policy, release tooling, and original app icon.
 
