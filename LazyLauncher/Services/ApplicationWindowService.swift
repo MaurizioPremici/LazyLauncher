@@ -8,11 +8,28 @@ enum AccessibilityPermissionState {
 
 @MainActor
 final class ApplicationWindowService {
+    typealias OpenApplication = (
+        URL,
+        NSWorkspace.OpenConfiguration,
+        @escaping (NSRunningApplication?, Error?) -> Void
+    ) -> Void
+
     static let shared = ApplicationWindowService()
 
     private var didRequestPermissionThisLaunch = false
+    private let openApplicationHandler: OpenApplication
 
-    private init() {}
+    init(
+        openApplication: @escaping OpenApplication = { url, configuration, completion in
+            NSWorkspace.shared.openApplication(
+                at: url,
+                configuration: configuration,
+                completionHandler: completion
+            )
+        }
+    ) {
+        openApplicationHandler = openApplication
+    }
 
     func permissionState(prompt: Bool = false) -> AccessibilityPermissionState {
         if AXIsProcessTrusted() {
@@ -30,18 +47,11 @@ final class ApplicationWindowService {
     }
 
     func activate(_ applicationURL: URL) {
-        guard
-            let bundleIdentifier = Bundle(url: applicationURL)?.bundleIdentifier,
-            let runningApplication = NSRunningApplication.runningApplications(
-                withBundleIdentifier: bundleIdentifier
-            ).first
-        else {
-            open(applicationURL)
-            return
-        }
-
-        restoreFirstWindow(of: runningApplication)
-        activate(runningApplication)
+        // Always ask Launch Services to open the bundle. Its default policy
+        // reuses an existing process and sends the application its normal
+        // reopen event, which is required when the process has no visible
+        // windows. A direct NSRunningApplication activation cannot do that.
+        open(applicationURL)
     }
 
     func quit(bundleIdentifier: String?) {
@@ -65,10 +75,8 @@ final class ApplicationWindowService {
     private func open(_ applicationURL: URL) {
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = true
-        NSWorkspace.shared.openApplication(
-            at: applicationURL,
-            configuration: configuration
-        ) { [weak self] runningApplication, error in
+        openApplicationHandler(applicationURL, configuration) {
+            [weak self] runningApplication, error in
             Task { @MainActor in
                 if let error {
                     NSSound.beep()

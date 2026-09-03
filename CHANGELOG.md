@@ -8,6 +8,11 @@ All notable changes to LazyLauncher are documented in this file. The format foll
 
 - Selecting a visual effect from any widget now applies it to every widget across all profiles.
 
+### Fixed
+
+- Running applications now receive the normal macOS reopen request before window restoration and activation.
+- Small involuntary pointer movements no longer cancel launcher clicks by being treated as drags.
+
 ## [0.2.0] - 2026-09-03
 
 ### Added

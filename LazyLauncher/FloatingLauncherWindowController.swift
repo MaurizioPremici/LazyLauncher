@@ -175,8 +175,7 @@ private final class LauncherIconView: NSView {
     private let onDragBy: @MainActor (NSPoint) -> Void
     private let onDragEnded: @MainActor () -> Void
 
-    private var lastMouseLocation = NSPoint.zero
-    private var didDrag = false
+    private var pointerInteraction = LauncherPointerInteraction()
     private var isHovered = false
     private var isPressed = false
     private var tracking: NSTrackingArea?
@@ -280,20 +279,13 @@ private final class LauncherIconView: NSView {
     override func mouseExited(with event: NSEvent) { setHovered(false) }
 
     override func mouseDown(with event: NSEvent) {
-        lastMouseLocation = NSEvent.mouseLocation
-        didDrag = false
+        pointerInteraction.begin(at: NSEvent.mouseLocation)
         setPressed(true)
     }
 
     override func mouseDragged(with event: NSEvent) {
         let current = NSEvent.mouseLocation
-        let delta = NSPoint(
-            x: current.x - lastMouseLocation.x,
-            y: current.y - lastMouseLocation.y
-        )
-        lastMouseLocation = current
-        if abs(delta.x) > 0.2 || abs(delta.y) > 0.2 { didDrag = true }
-        guard didDrag else { return }
+        guard let delta = pointerInteraction.move(to: current) else { return }
         setPressed(false)
         setHovered(false)
         onDragBy(delta)
@@ -301,9 +293,10 @@ private final class LauncherIconView: NSView {
 
     override func mouseUp(with event: NSEvent) {
         setPressed(false)
-        if didDrag {
+        switch pointerInteraction.end() {
+        case .finishDrag:
             onDragEnded()
-        } else {
+        case .activate:
             animateLaunchFeedback()
             onActivate()
         }
