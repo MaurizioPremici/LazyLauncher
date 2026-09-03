@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import FloatLaunch
 
@@ -11,5 +12,29 @@ struct FloatLaunchTests {
     @Test
     func mediumSizeUses72Points() {
         #expect(LauncherSize.medium.points == 72)
+    }
+
+    @Test
+    func acceptsApplicationBundleURL() {
+        let url = URL(
+            fileURLWithPath:
+                "/Applications/Example.app"
+        )
+
+        #expect(
+            ApplicationSelectionValidator.accepts(url)
+        )
+    }
+
+    @Test
+    func rejectsOrdinaryFileURL() {
+        let url = URL(
+            fileURLWithPath:
+                "/Users/example/document.txt"
+        )
+
+        #expect(
+            !ApplicationSelectionValidator.accepts(url)
+        )
     }
 }

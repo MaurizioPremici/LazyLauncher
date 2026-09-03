@@ -1,13 +1,6 @@
-//
-//  LauncherSize.swift
-//  FloatLaunch
-//
-//  Created by Maurizio Premici on 03/09/2026.
-//
-
 import CoreGraphics
 
-enum LauncherSize {
+enum LauncherSize: String, Codable, CaseIterable {
     case small
     case medium
 
@@ -17,6 +10,15 @@ enum LauncherSize {
             return 48
         case .medium:
             return 72
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .small:
+            return "Small"
+        case .medium:
+            return "Medium"
         }
     }
 }
