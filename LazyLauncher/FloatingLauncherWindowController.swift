@@ -22,6 +22,7 @@ final class FloatingLauncherWindowController: NSWindowController {
         onUngroup: @escaping @MainActor () -> Void,
         canQuit: @escaping @MainActor () -> Bool,
         onQuit: @escaping @MainActor () -> Void,
+        onRemove: @escaping @MainActor () -> Void,
         onDragBy: @escaping @MainActor (NSPoint) -> Void,
         onDragEnded: @escaping @MainActor () -> Void
     ) {
@@ -43,6 +44,7 @@ final class FloatingLauncherWindowController: NSWindowController {
             onUngroup: onUngroup,
             canQuit: canQuit,
             onQuit: onQuit,
+            onRemove: onRemove,
             onDragBy: onDragBy,
             onDragEnded: onDragEnded
         )
@@ -134,6 +136,7 @@ private final class LauncherIconView: NSView {
     private let onUngroup: @MainActor () -> Void
     private let canQuit: @MainActor () -> Bool
     private let onQuit: @MainActor () -> Void
+    private let onRemove: @MainActor () -> Void
     private let onDragBy: @MainActor (NSPoint) -> Void
     private let onDragEnded: @MainActor () -> Void
 
@@ -158,6 +161,7 @@ private final class LauncherIconView: NSView {
         onUngroup: @escaping @MainActor () -> Void,
         canQuit: @escaping @MainActor () -> Bool,
         onQuit: @escaping @MainActor () -> Void,
+        onRemove: @escaping @MainActor () -> Void,
         onDragBy: @escaping @MainActor (NSPoint) -> Void,
         onDragEnded: @escaping @MainActor () -> Void
     ) {
@@ -176,6 +180,7 @@ private final class LauncherIconView: NSView {
         self.onUngroup = onUngroup
         self.canQuit = canQuit
         self.onQuit = onQuit
+        self.onRemove = onRemove
         self.onDragBy = onDragBy
         self.onDragEnded = onDragEnded
         imageView = NSImageView(frame: frame)
@@ -302,6 +307,7 @@ private final class LauncherIconView: NSView {
         let quit = item("Quit Application", #selector(quitApplication))
         quit.isEnabled = canQuit()
         menu.addItem(quit)
+        menu.addItem(item("Remove Widget", #selector(removeWidget)))
         return menu
     }
 
@@ -349,6 +355,7 @@ private final class LauncherIconView: NSView {
     @objc private func group() { onGroup() }
     @objc private func ungroup() { onUngroup() }
     @objc private func quitApplication() { onQuit() }
+    @objc private func removeWidget() { onRemove() }
     private func updateIcon() {
         if let applicationURL {
             imageView.image = NSWorkspace.shared.icon(forFile: applicationURL.path)

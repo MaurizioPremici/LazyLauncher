@@ -49,11 +49,12 @@ Size
 Opacity [slider]
 Group / Ungroup
 Quit Application
+Remove Widget
 ```
 
 **Group** links all ungrouped launchers in their current visual order without moving them. Dragging any member then moves the entire group while preserving the exact relative layout. **Ungroup** separates the launchers in place without closing applications or deleting launchers.
 
-**Opacity** is adjusted directly with the mouse and is saved per widget. **Quit Application** asks macOS to quit the linked application normally; it does not remove the widget.
+**Opacity** is adjusted directly with the mouse and is saved per widget. **Quit Application** asks macOS to quit the linked application normally; it does not remove the widget. **Remove Widget** deletes only the selected launcher and leaves the linked application running.
 
 ## Profiles
 

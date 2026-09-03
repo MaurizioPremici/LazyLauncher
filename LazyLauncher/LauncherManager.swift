@@ -314,6 +314,7 @@ final class LauncherManager: ObservableObject {
                 return self.isApplicationRunning(self.configuration.launchers[index])
             },
             onQuit: { [weak self] in self?.quitApplication(for: launcher.id) },
+            onRemove: { [weak self] in self?.removeLauncher(id: launcher.id) },
             onDragBy: { [weak self] in self?.moveLauncher(id: launcher.id, screenID: screenID, by: $0) },
             onDragEnded: { [weak self] in self?.finishMoving(id: launcher.id) }
         )

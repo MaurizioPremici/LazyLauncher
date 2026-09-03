@@ -85,11 +85,12 @@ Opacity [mouse-adjustable slider]
 Group
 Ungroup
 Quit Application
+Remove Widget
 ```
 
 Only the action that applies to the current launcher is enabled: an ungrouped launcher shows `Group`, while a grouped launcher shows `Ungroup`.
 
-Creating a launcher assigns it to the active profile. Opacity is saved per widget and cannot be reduced below 25%, so a launcher cannot become invisible. `Quit Application` asks macOS to terminate the linked application normally and leaves the launcher record in place.
+Creating a launcher assigns it to the active profile. Opacity is saved per widget and cannot be reduced below 25%, so a launcher cannot become invisible. `Quit Application` asks macOS to terminate the linked application normally and leaves the launcher record in place. `Remove Widget` deletes only that launcher record and leaves the linked application running.
 
 ## Permissions and privacy
 
