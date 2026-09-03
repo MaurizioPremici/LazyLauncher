@@ -226,8 +226,6 @@ private final class LauncherIconView: NSView {
         addSubview(imageView)
         runningIndicator.wantsLayer = true
         runningIndicator.layer?.backgroundColor = NSColor.systemGreen.cgColor
-        runningIndicator.layer?.borderColor = NSColor.black.withAlphaComponent(0.3).cgColor
-        runningIndicator.layer?.borderWidth = 0.5
         runningIndicator.layer?.shadowColor = NSColor.black.cgColor
         runningIndicator.layer?.shadowOpacity = 0.35
         runningIndicator.layer?.shadowRadius = 1.5
@@ -579,13 +577,13 @@ private final class LauncherIconView: NSView {
     }
 
     private func updateIndicatorLayout() {
-        let diameter: CGFloat = launcherSize == .small ? 6 : 8
+        let indicatorSize = launcherSize.runningIndicatorSize
         runningIndicator.frame = NSRect(
-            x: (bounds.width - diameter) / 2,
+            x: (bounds.width - indicatorSize.width) / 2,
             y: 2,
-            width: diameter,
-            height: diameter
+            width: indicatorSize.width,
+            height: indicatorSize.height
         )
-        runningIndicator.layer?.cornerRadius = diameter / 2
+        runningIndicator.layer?.cornerRadius = indicatorSize.height / 2
     }
 }

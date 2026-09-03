@@ -96,7 +96,7 @@ Only the action that applies to the current launcher is enabled: an ungrouped la
 
 Creating a launcher assigns it to the active profile. Opacity is saved per widget and cannot be reduced below 25%, so a launcher cannot become invisible. `Quit Application` asks macOS to terminate the linked application normally and leaves the launcher record in place. `Remove Widget` deletes only that launcher record and leaves the linked application running.
 
-Effects are saved per widget. `Subtle` is the default and combines hover lift, soft glow, pressed feedback, a single launch pulse, a running-state indicator, and removal fade. `Playful` increases the same effects without adding continuous animation. `Off` removes decorative animation. Reduce Motion disables movement and retains only brief opacity feedback.
+Effects are saved per widget. `Subtle` is the default and combines hover lift, soft glow, pressed feedback, a single launch pulse, a thin green running-state line, and removal fade. `Playful` increases the same effects without adding continuous animation. `Off` removes decorative animation. Reduce Motion disables movement and retains only brief opacity feedback.
 
 ## Permissions and privacy
 

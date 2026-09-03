@@ -21,4 +21,13 @@ enum LauncherSize: String, Codable, CaseIterable, Equatable {
             return "Medium"
         }
     }
+
+    var runningIndicatorSize: CGSize {
+        switch self {
+        case .small:
+            return CGSize(width: 26, height: 3)
+        case .medium:
+            return CGSize(width: 38, height: 4)
+        }
+    }
 }

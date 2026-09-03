@@ -18,7 +18,7 @@ LazyLauncher is a native, local-first macOS utility that keeps application short
 - Opens, restores, and raises the linked application.
 - Supports `Small` and `Medium` launcher sizes.
 - Offers per-widget `Off`, `Subtle`, and `Playful` visual effects.
-- Shows a small indicator while the linked application is running.
+- Shows a thin green line while the linked application is running.
 - Groups launchers into a compact row; dragging one moves the whole group.
 - Stores separate launcher collections in user-created profiles.
 - Starts at login when enabled.

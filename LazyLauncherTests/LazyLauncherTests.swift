@@ -15,6 +15,14 @@ struct LazyLauncherTests {
     }
 
     @Test
+    func runningIndicatorUsesAHorizontalLine() {
+        #expect(LauncherSize.small.runningIndicatorSize.width == 26)
+        #expect(LauncherSize.small.runningIndicatorSize.height == 3)
+        #expect(LauncherSize.medium.runningIndicatorSize.width == 38)
+        #expect(LauncherSize.medium.runningIndicatorSize.height == 4)
+    }
+
+    @Test
     func acceptsApplicationBundleURL() {
         let url = URL(
             fileURLWithPath:
