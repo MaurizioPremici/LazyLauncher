@@ -209,6 +209,14 @@ struct LauncherConfiguration: Codable, Equatable {
         return true
     }
 
+    mutating func setEffectStyleForAllLaunchers(
+        _ style: LauncherEffectStyle
+    ) {
+        for index in launchers.indices {
+            launchers[index].effectStyle = style
+        }
+    }
+
     mutating func deleteProfile(id: UUID) -> Bool {
         guard
             let profile = profiles.first(where: { $0.id == id }),

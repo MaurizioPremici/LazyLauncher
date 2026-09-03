@@ -31,7 +31,7 @@ LazyLauncher complements the Dock without changing any macOS system component or
 - Application launch, activation, unhide, minimized-window restore, and raise behavior.
 - `Small` and `Medium` launcher sizes.
 - Mouse-adjustable opacity saved per widget.
-- `Off`, `Subtle`, and `Magnification` visual styles.
+- Global `Off`, `Subtle`, and `Magnification` visual styles applied to every widget.
 - Dock-style magnification without a colored background or continuous animation.
 - Thin green running-state line beneath active applications.
 - Group and ungroup operations that preserve exact launcher positions.
@@ -102,6 +102,8 @@ Remove Widget
 ```
 
 `Quit Application` requests a normal macOS application termination and leaves the widget in place. `Remove Widget` removes only the selected launcher and does not terminate the linked application.
+
+Selecting an item in `Effects` updates every widget in every profile, keeping the interface visually consistent.
 
 ## Profiles and groups
 

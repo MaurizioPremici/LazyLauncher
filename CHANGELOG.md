@@ -4,6 +4,10 @@ All notable changes to LazyLauncher are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Changed
+
+- Selecting a visual effect from any widget now applies it to every widget across all profiles.
+
 ## [0.2.0] - 2026-09-03
 
 ### Added

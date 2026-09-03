@@ -147,6 +147,32 @@ struct LauncherConfigurationTests {
     }
 
     @Test
+    func effectSelectionAppliesToEveryLauncherAcrossProfiles() throws {
+        var configuration = LauncherConfiguration.empty
+        let defaultProfileID = configuration.activeProfileID
+        let createdWorkProfile = configuration.createProfile(named: "Work")
+        let workProfile = try #require(createdWorkProfile)
+        configuration.launchers = [
+            LauncherRecord(
+                profileID: defaultProfileID,
+                applicationPath: "/Applications/A.app",
+                effectStyle: .off
+            ),
+            LauncherRecord(
+                profileID: workProfile.id,
+                applicationPath: "/Applications/B.app",
+                effectStyle: .subtle
+            )
+        ]
+
+        configuration.setEffectStyleForAllLaunchers(.magnification)
+
+        #expect(configuration.launchers.allSatisfy {
+            $0.effectStyle == .magnification
+        })
+    }
+
+    @Test
     func legacyPlayfulStyleMigratesToMagnification() throws {
         let legacy = Data("\"playful\"".utf8)
         let decoded = try JSONDecoder().decode(

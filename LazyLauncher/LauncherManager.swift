@@ -186,10 +186,11 @@ final class LauncherManager: ObservableObject {
         save()
     }
 
-    func setEffectStyle(_ style: LauncherEffectStyle, for launcherID: UUID) {
-        guard let index = launcherIndex(launcherID) else { return }
-        configuration.launchers[index].effectStyle = style
-        controllers[launcherID]?.values.forEach { $0.updateEffectStyle(style) }
+    func setEffectStyleForAllLaunchers(_ style: LauncherEffectStyle) {
+        configuration.setEffectStyleForAllLaunchers(style)
+        controllers.values.flatMap(\.values).forEach {
+            $0.updateEffectStyle(style)
+        }
         save()
     }
 
@@ -327,7 +328,9 @@ final class LauncherManager: ObservableObject {
             onReassign: { [weak self] in self?.reassignLauncher(id: launcher.id) },
             onSizeChange: { [weak self] in self?.setSize($0, for: launcher.id) },
             onOpacityChange: { [weak self] in self?.setOpacity($0, for: launcher.id) },
-            onEffectStyleChange: { [weak self] in self?.setEffectStyle($0, for: launcher.id) },
+            onEffectStyleChange: { [weak self] in
+                self?.setEffectStyleForAllLaunchers($0)
+            },
             canGroup: { [weak self] in self?.canGroup(launcher.id) ?? false },
             isGrouped: { [weak self] in
                 guard let self, let index = self.launcherIndex(launcher.id) else { return false }
