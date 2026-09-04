@@ -6,6 +6,10 @@ LazyLauncher is a native macOS utility for placing application shortcuts directl
   <img src="docs/images/app-icon.png" width="128" alt="LazyLauncher app icon">
 </p>
 
+<p align="center">
+  <img src="docs/images/lazylauncher-workspace.jpg" width="440" alt="LazyLauncher shortcuts arranged beside a full-screen workspace">
+</p>
+
 ## Why LazyLauncher
 
 The Dock is designed as a general application bar. LazyLauncher is designed for the smaller set of applications that must remain immediately accessible throughout a working session. It does not replace, modify, hide, or interfere with the macOS Dock; it adds a faster, freely positionable way to reach selected applications.
