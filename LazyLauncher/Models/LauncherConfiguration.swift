@@ -7,34 +7,25 @@ struct SavedPosition: Codable, Equatable {
 
 enum LauncherEffectStyle: String, Codable, CaseIterable, Equatable {
     case off
-    case subtle
+    case rotation
     case magnification
 
     var title: String {
         switch self {
         case .off: return "Off"
-        case .subtle: return "Subtle"
+        case .rotation: return "Rotation"
         case .magnification: return "Magnification"
         }
     }
 
-    var usesGlow: Bool { self == .subtle }
-    var usesLaunchPulse: Bool { self == .subtle }
-
-    var hoverScale: CGFloat {
-        switch self {
-        case .off: return 1
-        case .subtle: return 1.07
-        case .magnification: return 1.22
-        }
-    }
+    var hoverScale: CGFloat { self == .magnification ? 1.22 : 1 }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.singleValueContainer()
         let value = try container.decode(String.self)
         switch value {
         case Self.off.rawValue: self = .off
-        case Self.subtle.rawValue: self = .subtle
+        case Self.rotation.rawValue, "subtle": self = .rotation
         case Self.magnification.rawValue, "playful": self = .magnification
         default:
             throw DecodingError.dataCorruptedError(
@@ -81,12 +72,12 @@ struct LauncherRecord: Codable, Identifiable, Equatable {
         profileID: UUID,
         applicationPath: String,
         bundleIdentifier: String? = nil,
-        size: LauncherSize = .medium,
+        size: LauncherSize = .small,
         positions: [String: SavedPosition] = [:],
         groupID: UUID? = nil,
         groupOrder: Int? = nil,
         opacity: Double = 1,
-        effectStyle: LauncherEffectStyle = .subtle
+        effectStyle: LauncherEffectStyle = .rotation
     ) {
         self.id = id
         self.profileID = profileID
@@ -129,7 +120,7 @@ struct LauncherRecord: Codable, Identifiable, Equatable {
         effectStyle = try container.decodeIfPresent(
             LauncherEffectStyle.self,
             forKey: .effectStyle
-        ) ?? .subtle
+        ) ?? .rotation
     }
 
     static func clampedOpacity(_ value: Double) -> Double {
@@ -146,12 +137,22 @@ struct LauncherRecord: Codable, Identifiable, Equatable {
 }
 
 struct LauncherConfiguration: Codable, Equatable {
-    static let currentSchemaVersion = 4
+    static let currentSchemaVersion = 5
 
     var schemaVersion: Int
     var activeProfileID: UUID
     var profiles: [ProfileRecord]
     var launchers: [LauncherRecord]
+    var preferredSize: LauncherSize?
+    var rotationSpeed: Double?
+
+    static let speedLimits = 0.5...3.0
+    var rotationMultiplier: Double {
+        get { min(Self.speedLimits.upperBound, max(Self.speedLimits.lowerBound, rotationSpeed ?? 1)) }
+        set { rotationSpeed = min(Self.speedLimits.upperBound, max(Self.speedLimits.lowerBound, newValue)) }
+    }
+
+    var rotationDuration: TimeInterval { 0.65 / rotationMultiplier }
 
     static var empty: LauncherConfiguration {
         let profile = ProfileRecord(name: "Default", isDefault: true)
@@ -207,6 +208,18 @@ struct LauncherConfiguration: Codable, Equatable {
         guard profiles.contains(where: { $0.id == id }) else { return false }
         activeProfileID = id
         return true
+    }
+
+    @discardableResult
+    mutating func setOpacity(_ opacity: Double, for id: UUID, scope: OpacityScope) -> [UUID] {
+        let value = LauncherRecord.clampedOpacity(opacity)
+        var changed: [UUID] = []
+        for i in launchers.indices where scope == .allIcons || launchers[i].id == id {
+            guard launchers[i].opacity != value else { continue }
+            launchers[i].opacity = value
+            changed.append(launchers[i].id)
+        }
+        return changed
     }
 
     mutating func setEffectStyleForAllLaunchers(

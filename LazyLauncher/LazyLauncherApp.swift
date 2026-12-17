@@ -71,9 +71,9 @@ final class AppDelegate:
     func applicationDidFinishLaunching(
         _ notification: Notification
     ) {
-        guard isPrimaryInstance else {
-            return
-        }
+        guard isPrimaryInstance,
+              ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil,
+              NSClassFromString("XCTestCase") == nil else { return }
 
         if !ProcessInfo.processInfo.arguments.contains("--ui-testing") {
             NSApp.setActivationPolicy(.accessory)
@@ -129,7 +129,7 @@ struct StatusMenuView: View {
     var body: some View {
         Button("New Launcher…") {
             manager.createLauncherFromPicker()
-        }
+        }.onAppear { loginItem.refresh() }
 
         Button("Show Manager") {
             ManagerWindowPresenter.shared.register {
@@ -163,8 +163,12 @@ struct StatusMenuView: View {
 
         Divider()
 
+        Button("Find in Finder") {
+            NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
+        }
+
         Toggle(
-            "Open at Login",
+            "Start at Login",
             isOn: Binding(
                 get: {
                     loginItem.isEnabled
@@ -174,6 +178,10 @@ struct StatusMenuView: View {
                 }
             )
         )
+
+        if loginItem.needsApproval {
+            Button("Allow in Login Items…") { loginItem.openSettings() }
+        }
 
         Divider()
 
@@ -189,32 +197,46 @@ final class LoginItemController: ObservableObject {
     static let shared = LoginItemController()
 
     @Published private(set) var isEnabled = false
+    @Published private(set) var needsApproval = false
     @Published private(set) var errorMessage: String?
 
-    private init() {
+    private let status: () -> SMAppService.Status
+    private let update: (Bool) throws -> Void
+    let openSettings: () -> Void
+
+    init(
+        status: @escaping () -> SMAppService.Status = { SMAppService.mainApp.status },
+        update: @escaping (Bool) throws -> Void = { enabled in
+            if enabled { try SMAppService.mainApp.register() }
+            else { try SMAppService.mainApp.unregister() }
+        },
+        openSettings: @escaping () -> Void = { SMAppService.openSystemSettingsLoginItems() }
+    ) {
+        self.status = status
+        self.update = update
+        self.openSettings = openSettings
         refresh()
     }
 
     func setEnabled(_ enabled: Bool) {
         do {
-            if enabled {
-                try SMAppService.mainApp.register()
-            } else {
-                try SMAppService.mainApp.unregister()
-            }
-
             errorMessage = nil
+            if enabled && status() == .requiresApproval {
+                openSettings()
+            } else {
+                try update(enabled)
+                if enabled && status() == .requiresApproval { openSettings() }
+            }
         } catch {
-            errorMessage =
-                "Unable to change login setting: \(error.localizedDescription)"
+            errorMessage = "Unable to change login setting. \(error.localizedDescription)"
         }
-
         refresh()
     }
 
-    private func refresh() {
-        isEnabled =
-            SMAppService.mainApp.status == .enabled
+    func refresh() {
+        let current = status()
+        if isEnabled != (current == .enabled) { isEnabled = current == .enabled }
+        if needsApproval != (current == .requiresApproval) { needsApproval = current == .requiresApproval }
     }
 }
 

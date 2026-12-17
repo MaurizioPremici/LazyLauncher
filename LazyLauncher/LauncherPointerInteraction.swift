@@ -1,43 +1,44 @@
 import AppKit
 
 enum LauncherPointerOutcome: Equatable {
-    case activate
-    case finishDrag
+    case activate, finishDrag, consumed
 }
 
 struct LauncherPointerInteraction {
-    private static let dragThreshold: CGFloat = 3
-
-    private var initialLocation = NSPoint.zero
+    static let holdDuration: TimeInterval = 0.45
+    private enum State { case idle, pressing, dragging, showingMenu }
+    private var state: State = .idle
     private var lastLocation = NSPoint.zero
-    private var isDragging = false
+    var canShowWindows: Bool { state == .pressing }
 
     mutating func begin(at location: NSPoint) {
-        initialLocation = location
         lastLocation = location
-        isDragging = false
+        state = .pressing
     }
 
     mutating func move(to location: NSPoint) -> NSPoint? {
-        if !isDragging {
-            let distance = hypot(
-                location.x - initialLocation.x,
-                location.y - initialLocation.y
-            )
-            guard distance >= Self.dragThreshold else { return nil }
-            isDragging = true
+        guard state == .pressing || state == .dragging else { return nil }
+        let delta = NSPoint(x: location.x - lastLocation.x, y: location.y - lastLocation.y)
+        if state == .pressing {
+            guard hypot(delta.x, delta.y) >= 3 else { return nil }
+            state = .dragging
         }
-
-        let delta = NSPoint(
-            x: location.x - lastLocation.x,
-            y: location.y - lastLocation.y
-        )
         lastLocation = location
         return delta
     }
 
+    mutating func showMenu() -> Bool {
+        guard canShowWindows else { return false }
+        state = .showingMenu
+        return true
+    }
+
     mutating func end() -> LauncherPointerOutcome {
-        defer { isDragging = false }
-        return isDragging ? .finishDrag : .activate
+        defer { state = .idle }
+        switch state {
+        case .pressing: return .activate
+        case .dragging: return .finishDrag
+        case .idle, .showingMenu: return .consumed
+        }
     }
 }

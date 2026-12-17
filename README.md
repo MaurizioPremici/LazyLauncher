@@ -33,15 +33,15 @@ LazyLauncher complements the Dock without changing any macOS system component or
 - Floating panels visible across macOS Spaces, including full-screen Spaces.
 - One launcher copy per connected display with independent saved positions.
 - Application launch, activation, unhide, minimized-window restore, and raise behavior.
-- `Small` and `Medium` launcher sizes.
-- Mouse-adjustable opacity saved per widget.
-- Global `Off`, `Subtle`, and `Magnification` visual styles applied to every widget.
+- A global size slider from 48 to 120 points, starting at 48.
+- The opacity slider displays a live percentage and can adjust one icon or all icons.
+- Global `Off`, `Rotation`, and `Magnification` effects. A short hover starts one complete turn at the selected speed.
 - Dock-style magnification without a colored background or continuous animation.
 - Thin green running-state line beneath active applications.
-- Group and ungroup operations that preserve exact launcher positions.
+- Grouping and independent horizontal or vertical alignment on each display.
 - User-defined profiles with immediate switching from the widget menu or manager.
 - Context-menu access to the manager, application reassignment, quitting, and widget removal.
-- Optional launch at login.
+- Start at Login and Find in Finder in the widget and menu bar menus.
 - Automatic recovery when an application moves but retains its bundle identifier.
 - Reduce Motion support.
 - Local JSON configuration with migration from earlier FloatLaunch builds.
@@ -82,24 +82,30 @@ The first launch creates the local configuration at:
 2. Choose an application from the Applications folder.
 3. Drag the floating icon to the preferred position.
 4. Click the icon to open, restore, or bring its application forward.
-5. Right-click a widget to manage its application, appearance, group, or profile.
+5. Hold a running app’s icon for about 0.45 seconds to choose between its open windows. Dragging cancels the hold.
+6. Right-click a widget to manage its application, appearance, group, or profile.
 
-The widget menu provides:
+The widget menu includes the following controls.
 
 ```text
 Show Manager
 New Launcher…
 Profiles
+Start at Login
 Open Application
+Find in Finder
 Reassign Application…
-Size
-  Small
-  Medium
+Size [48–120 pt]
+Layout
+  Horizontal
+  Vertical
 Effects
   Off
-  Subtle
+  Rotation
   Magnification
-Opacity [mouse-adjustable slider]
+  Rotation speed [0.5×–3×]
+Opacity [25–100%]
+  This icon | All icons
 Group / Ungroup
 Quit Application
 Remove Widget
@@ -107,7 +113,7 @@ Remove Widget
 
 `Quit Application` requests a normal macOS application termination and leaves the widget in place. `Remove Widget` removes only the selected launcher and does not terminate the linked application.
 
-Selecting an item in `Effects` updates every widget in every profile, keeping the interface visually consistent.
+Size and effects apply across all profiles. Layout controls the current group or the ungrouped icons on the display where you open the menu. Icons remain close together when resized. Each menu opens with This icon selected. Choose All icons before moving the opacity slider to apply the percentage across profiles. Start at Login controls LazyLauncher. Find in Finder reveals the linked app, or LazyLauncher itself when used from the menu bar.
 
 ## Profiles and groups
 
@@ -119,7 +125,7 @@ Profiles maintain separate launcher collections for different activities. Switch
 
 LazyLauncher does not transmit data. Selected application paths, profile names, display positions, groups, sizes, opacity, and effect preferences remain on the Mac.
 
-Accessibility permission is used only when the user requests application-window restoration or raising. LazyLauncher remains usable as a basic launcher without this permission.
+Accessibility access allows LazyLauncher to list, restore and raise windows on request. When direct access is unavailable, an already running local Hammerspoon instance with its command-line interface can provide the window picker. Window titles are held in memory only while needed. Ordinary launcher clicks work without this permission.
 
 See [PRIVACY.md](PRIVACY.md) for the complete policy.
 

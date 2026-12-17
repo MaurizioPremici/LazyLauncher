@@ -2,16 +2,27 @@
 
 All notable changes to LazyLauncher are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses semantic versioning.
 
-## [Unreleased]
+## [0.3.1] - 2026-12-17
+
+### Added
+
+- Choose an open window by holding the icon of an app with multiple windows.
+- Arrange grouped or free icons horizontally or vertically on each monitor.
+- Adjust icon size and rotation speed across all profiles.
+- Set opacity by percentage for the selected icon or every icon.
+- Access Start at Login and Find in Finder from the widget menu.
 
 ### Changed
 
-- Selecting a visual effect from any widget now applies it to every widget across all profiles.
+- Rotation replaces Subtle. Selecting an effect applies it to every widget across all profiles.
+- The size slider starts at 48 points. Existing Small and Medium settings load as 48 and 72 points.
 
 ### Fixed
 
-- Running applications now receive the normal macOS reopen request before window restoration and activation.
-- Small involuntary pointer movements no longer cancel launcher clicks by being treated as drags.
+- Horizontal and vertical bars stay compact when resized, accounting for transparent icon borders.
+- Magnification and rotation draw above the original click target so the icon remains visible during the animation.
+- Running apps receive the normal macOS reopen request before window restoration and activation.
+- Small involuntary pointer movements no longer cancel clicks.
 
 ## [0.2.0] - 2026-09-03
 

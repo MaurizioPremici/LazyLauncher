@@ -1,6 +1,6 @@
 # LazyLauncher Privacy Policy
 
-Last updated: September 3, 2026
+Last updated: December 17, 2026
 
 LazyLauncher is a local-only macOS application.
 
@@ -20,4 +20,4 @@ LazyLauncher contains no analytics, advertising, tracking, telemetry, cloud sync
 
 ## Permissions
 
-Accessibility permission is used only to restore and raise application windows in response to user actions. You can revoke this permission at any time in **System Settings → Privacy & Security → Accessibility**.
+Accessibility access is used to list, restore and raise application windows in response to user actions. When direct access is unavailable, LazyLauncher can ask an already running local Hammerspoon instance for the selected app’s window titles and minimized state. It uses the process and window identifiers to focus the selected window. Window titles are never written to the configuration or sent over the network. You can revoke this permission at any time in **System Settings → Privacy & Security → Accessibility**.

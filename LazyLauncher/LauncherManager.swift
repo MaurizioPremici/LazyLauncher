@@ -84,7 +84,9 @@ final class LauncherManager: ObservableObject {
         let record = LauncherRecord(
             profileID: configuration.activeProfileID,
             applicationPath: url.path,
-            bundleIdentifier: Bundle(url: url)?.bundleIdentifier
+            bundleIdentifier: Bundle(url: url)?.bundleIdentifier,
+            size: configuration.preferredSize ?? .small,
+            effectStyle: launchers.first?.effectStyle ?? .rotation
         )
         configuration.launchers.append(record)
         createWindows(for: record)
@@ -164,25 +166,47 @@ final class LauncherManager: ObservableObject {
         ).isEmpty
     }
 
-    func setSize(_ newSize: LauncherSize, for launcherID: UUID) {
-        guard let index = launcherIndex(launcherID) else { return }
-        let groupID = configuration.launchers[index].groupID
-        let affectedIDs = groupID.map(groupMemberIDs) ?? [launcherID]
-
-        for id in affectedIDs {
-            guard let memberIndex = launcherIndex(id) else { continue }
-            configuration.launchers[memberIndex].size = newSize
-            controllers[id]?.values.forEach { _ = $0.updateSize(newSize) }
+    func setSizeForAllLaunchers(_ size: LauncherSize) {
+        guard configuration.launchers.contains(where: { $0.size != size }) else { return }
+        persistControllerPositions(for: launchers.map(\.id))
+        configuration.resizeAll(to: size, screens: visibleAreas)
+        for record in launchers {
+            for (display, controller) in controllers[record.id] ?? [:] {
+                guard let p = record.positions[display] else { continue }
+                controller.updateSize(size, frame: NSRect(
+                    x: p.x, y: p.y, width: size.panelSide, height: size.panelSide
+                ))
+            }
         }
-        persistControllerPositions(for: affectedIDs)
         save()
     }
 
-    func setOpacity(_ opacity: Double, for launcherID: UUID) {
-        guard let index = launcherIndex(launcherID) else { return }
-        let value = LauncherRecord.clampedOpacity(opacity)
-        configuration.launchers[index].opacity = value
-        controllers[launcherID]?.values.forEach { $0.updateOpacity(value) }
+    private func arrange(_ layout: LauncherLayout, for id: UUID, on screenID: String) {
+        guard let index = launcherIndex(id),
+              let screen = NSScreen.screens.first(where: { screenIdentifier($0) == screenID }) else { return }
+        let group = configuration.launchers[index].groupID
+        let ids = launchers.filter { $0.groupID == group }.map(\.id)
+        guard ids.count > 1 else { return }
+        let members = ids.compactMap { controllers[$0]?[screenID] }
+        let frames = layout.arrange(members.compactMap(\.frame), in: screen.visibleFrame)
+        for (controller, frame) in zip(members, frames) { controller.setOrigin(frame.origin) }
+        persistControllerPositions(for: ids, only: screenID)
+        save()
+    }
+
+    func setOpacity(_ opacity: Double, for launcherID: UUID, scope: OpacityScope) {
+        guard launcherIndex(launcherID) != nil else { return }
+        let changed = configuration.setOpacity(opacity, for: launcherID, scope: scope)
+        guard !changed.isEmpty else { return }
+        for id in changed {
+            controllers[id]?.values.forEach { $0.updateOpacity(opacity) }
+        }
+        save()
+    }
+
+    func setRotationSpeed(_ speed: Double) {
+        guard configuration.rotationMultiplier != speed else { return }
+        configuration.rotationMultiplier = speed
         save()
     }
 
@@ -268,7 +292,16 @@ final class LauncherManager: ObservableObject {
         save()
     }
 
+    private var visibleAreas: [String: CGRect] {
+        Dictionary(uniqueKeysWithValues: NSScreen.screens.map {
+            (screenIdentifier($0), $0.visibleFrame)
+        })
+    }
+
     private func synchronizeWindows() {
+        if persistenceError == nil, configuration.compactLegacyBars(screens: visibleAreas) {
+            save()
+        }
         let visibleIDs = Set(launchers.map(\.id))
         for id in Array(controllers.keys) where !visibleIDs.contains(id) {
             controllers[id]?.values.forEach { $0.close() }
@@ -326,8 +359,9 @@ final class LauncherManager: ObservableObject {
             onProfileSelect: { [weak self] in self?.activateProfile(id: $0) },
             onActivate: { [weak self] in self?.activateLauncher(id: launcher.id) },
             onReassign: { [weak self] in self?.reassignLauncher(id: launcher.id) },
-            onSizeChange: { [weak self] in self?.setSize($0, for: launcher.id) },
-            onOpacityChange: { [weak self] in self?.setOpacity($0, for: launcher.id) },
+            onSizeChange: { [weak self] in self?.setSizeForAllLaunchers($0) },
+            onLayout: { [weak self] in self?.arrange($0, for: launcher.id, on: screenID) },
+            onOpacityChange: { [weak self] in self?.setOpacity($0, for: launcher.id, scope: $1) },
             onEffectStyleChange: { [weak self] in
                 self?.setEffectStyleForAllLaunchers($0)
             },
@@ -412,20 +446,25 @@ final class LauncherManager: ObservableObject {
         screenID: String,
         screen: NSScreen
     ) -> NSPoint {
-        let side = launcher.size.points
+        let side = launcher.size.panelSide
         let frame = screen.visibleFrame
         if let saved = launcher.positions[screenID] {
             return clamp(NSPoint(x: saved.x, y: saved.y), side: side, inside: frame)
         }
         let index = launchers.firstIndex(where: { $0.id == launcher.id }) ?? 0
-        let offset = CGFloat(index % 8) * 12
-        return NSPoint(x: frame.maxX - side - 24 - offset, y: frame.maxY - side - 24 - offset)
+        let pitch = (launchers.map { $0.size.panelSide }.max() ?? side) + LauncherLayout.gap
+        let rows = max(1, Int((frame.height - 24) / pitch))
+        return clamp(NSPoint(
+            x: frame.maxX - side - 24 - CGFloat(index / rows) * pitch,
+            y: frame.maxY - side - 24 - CGFloat(index % rows) * pitch
+        ), side: side, inside: frame)
     }
 
-    private func persistControllerPositions(for ids: [UUID]) {
+    private func persistControllerPositions(for ids: [UUID], only displayID: String? = nil) {
         for id in ids {
             guard let index = launcherIndex(id) else { continue }
             for (screenID, controller) in controllers[id] ?? [:] {
+                if let displayID, displayID != screenID { continue }
                 guard let origin = controller.frame?.origin else { continue }
                 configuration.launchers[index].positions[screenID] = SavedPosition(
                     x: origin.x,

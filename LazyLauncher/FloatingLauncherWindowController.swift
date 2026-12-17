@@ -21,7 +21,8 @@ final class FloatingLauncherWindowController: NSWindowController {
         onActivate: @escaping @MainActor () -> Void,
         onReassign: @escaping @MainActor () -> Void,
         onSizeChange: @escaping @MainActor (LauncherSize) -> Void,
-        onOpacityChange: @escaping @MainActor (Double) -> Void,
+        onLayout: @escaping @MainActor (LauncherLayout) -> Void,
+        onOpacityChange: @escaping @MainActor (Double, OpacityScope) -> Void,
         onEffectStyleChange: @escaping @MainActor (LauncherEffectStyle) -> Void,
         canGroup: @escaping @MainActor () -> Bool,
         isGrouped: @escaping @MainActor () -> Bool,
@@ -33,7 +34,7 @@ final class FloatingLauncherWindowController: NSWindowController {
         onDragBy: @escaping @MainActor (NSPoint) -> Void,
         onDragEnded: @escaping @MainActor () -> Void
     ) {
-        let side = size.points
+        let side = size.panelSide
         launcherView = LauncherIconView(
             frame: NSRect(x: 0, y: 0, width: side, height: side),
             applicationURL: applicationURL,
@@ -50,6 +51,7 @@ final class FloatingLauncherWindowController: NSWindowController {
             onActivate: onActivate,
             onReassign: onReassign,
             onSizeChange: onSizeChange,
+            onLayout: onLayout,
             onOpacityChange: onOpacityChange,
             onEffectStyleChange: onEffectStyleChange,
             canGroup: canGroup,
@@ -94,19 +96,15 @@ final class FloatingLauncherWindowController: NSWindowController {
         launcherView.updateApplication(url, displayName: displayName)
     }
 
-    @discardableResult
-    func updateSize(_ size: LauncherSize) -> NSPoint {
-        guard let window else { return .zero }
-        let oldFrame = window.frame
-        let side = size.points
-        let origin = NSPoint(x: oldFrame.minX, y: oldFrame.maxY - side)
-        window.setFrame(
-            NSRect(x: origin.x, y: origin.y, width: side, height: side),
-            display: true,
-            animate: true
-        )
+    func updateSize(_ size: LauncherSize, frame: NSRect) {
+        launcherView.cancelInteraction()
+        window?.setFrame(frame, display: true)
         launcherView.updateSize(size)
-        return origin
+    }
+
+    override func close() {
+        launcherView.cancelInteraction()
+        super.close()
     }
 
     func updateScreenFrame(_ frame: NSRect) {
@@ -145,7 +143,7 @@ final class FloatingLauncherWindowController: NSWindowController {
 }
 
 @MainActor
-private final class LauncherIconView: NSView {
+private final class LauncherIconView: NSView, NSMenuItemValidation {
     private var applicationURL: URL?
     private var displayName: String
     private var launcherSize: LauncherSize
@@ -163,7 +161,8 @@ private final class LauncherIconView: NSView {
     private let onActivate: @MainActor () -> Void
     private let onReassign: @MainActor () -> Void
     private let onSizeChange: @MainActor (LauncherSize) -> Void
-    private let onOpacityChange: @MainActor (Double) -> Void
+    private let onLayout: @MainActor (LauncherLayout) -> Void
+    private let onOpacityChange: @MainActor (Double, OpacityScope) -> Void
     private let onEffectStyleChange: @MainActor (LauncherEffectStyle) -> Void
     private let canGroup: @MainActor () -> Bool
     private let isGrouped: @MainActor () -> Bool
@@ -176,6 +175,9 @@ private final class LauncherIconView: NSView {
     private let onDragEnded: @MainActor () -> Void
 
     private var pointerInteraction = LauncherPointerInteraction()
+    private var holdTask: Task<Void, Never>?
+    private var hoverPreview: LauncherHoverPreview?
+    private var rotationEnd: Task<Void, Never>?
     private var isHovered = false
     private var isPressed = false
     private var tracking: NSTrackingArea?
@@ -196,7 +198,8 @@ private final class LauncherIconView: NSView {
         onActivate: @escaping @MainActor () -> Void,
         onReassign: @escaping @MainActor () -> Void,
         onSizeChange: @escaping @MainActor (LauncherSize) -> Void,
-        onOpacityChange: @escaping @MainActor (Double) -> Void,
+        onLayout: @escaping @MainActor (LauncherLayout) -> Void,
+        onOpacityChange: @escaping @MainActor (Double, OpacityScope) -> Void,
         onEffectStyleChange: @escaping @MainActor (LauncherEffectStyle) -> Void,
         canGroup: @escaping @MainActor () -> Bool,
         isGrouped: @escaping @MainActor () -> Bool,
@@ -222,6 +225,7 @@ private final class LauncherIconView: NSView {
         self.onActivate = onActivate
         self.onReassign = onReassign
         self.onSizeChange = onSizeChange
+        self.onLayout = onLayout
         self.onOpacityChange = onOpacityChange
         self.onEffectStyleChange = onEffectStyleChange
         self.canGroup = canGroup
@@ -233,14 +237,17 @@ private final class LauncherIconView: NSView {
         self.onRemove = onRemove
         self.onDragBy = onDragBy
         self.onDragEnded = onDragEnded
-        imageView = NSImageView(frame: frame)
+        imageView = NSImageView(frame: launcherSize.artworkFrame)
         runningIndicator = NSView(frame: .zero)
         super.init(frame: frame)
 
         wantsLayer = true
+        // A completely clear panel stops receiving mouse events on macOS while
+        // the image is in its non-interactive animation panel.
+        layer?.backgroundColor = NSColor.black.withAlphaComponent(0.01).cgColor
+        setAccessibilityLabel(displayName)
         imageView.wantsLayer = true
         imageView.imageScaling = .scaleProportionallyUpOrDown
-        imageView.autoresizingMask = [.width, .height]
         imageView.toolTip = displayName
         addSubview(imageView)
         runningIndicator.wantsLayer = true
@@ -279,30 +286,90 @@ private final class LauncherIconView: NSView {
     override func mouseExited(with event: NSEvent) { setHovered(false) }
 
     override func mouseDown(with event: NSEvent) {
+        holdTask?.cancel()
         pointerInteraction.begin(at: NSEvent.mouseLocation)
         setPressed(true)
+        guard isRunning, let url = applicationURL else { return }
+        holdTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(LauncherPointerInteraction.holdDuration))
+            guard !Task.isCancelled, self?.pointerInteraction.canShowWindows == true else { return }
+            let choices = await LauncherWindows.choices(for: url)
+            guard !Task.isCancelled, let self, self.applicationURL == url,
+                  self.window?.isVisible == true, NSEvent.pressedMouseButtons & 1 == 1,
+                  choices == nil || (choices?.count ?? 0) > 1,
+                  self.pointerInteraction.showMenu() else { return }
+            self.showWindows(choices)
+        }
     }
 
     override func mouseDragged(with event: NSEvent) {
         let current = NSEvent.mouseLocation
         guard let delta = pointerInteraction.move(to: current) else { return }
-        setPressed(false)
+        holdTask?.cancel()
         setHovered(false)
+        setPressed(false)
         onDragBy(delta)
     }
 
     override func mouseUp(with event: NSEvent) {
+        holdTask?.cancel()
+        holdTask = nil
         setPressed(false)
         switch pointerInteraction.end() {
         case .finishDrag:
             onDragEnded()
         case .activate:
-            animateLaunchFeedback()
             onActivate()
+        case .consumed:
+            break
         }
     }
 
+    private func showWindows(_ choices: [LauncherWindowChoice]?) {
+        setHovered(false)
+        setPressed(false)
+        let menu = NSMenu(title: displayName)
+        menu.addItem(.sectionHeader(title: displayName))
+        if let choices {
+            let titles = LauncherWindowChoice.labels(for: choices.map(\.title))
+            for (choice, title) in zip(choices, titles) {
+                let row = item(title, #selector(focusWindow(_:)))
+                row.representedObject = choice
+                row.image = NSImage(systemSymbolName: choice.minimized ? "minus.rectangle" : "macwindow",
+                                    accessibilityDescription: choice.minimized ? "Minimized" : "Window")
+                row.toolTip = choice.title
+                menu.addItem(row)
+            }
+        } else {
+            menu.addItem(item("Enable Accessibility…", #selector(enableAccessibility)))
+        }
+        let opensLeft = (window?.frame.midX ?? 0) > screenFrame.midX
+        let x = opensLeft ? -menu.size.width - 6 : bounds.maxX + 6
+        menu.popUp(positioning: nil, at: NSPoint(x: x, y: bounds.maxY), in: self)
+        _ = pointerInteraction.end()
+        setHovered(window?.frame.contains(NSEvent.mouseLocation) == true)
+    }
+
+    @objc private func focusWindow(_ sender: NSMenuItem) {
+        (sender.representedObject as? LauncherWindowChoice)?.focus()
+    }
+
+    @objc private func enableAccessibility() {
+        LauncherManager.shared.requestAccessibilityPermission()
+        LauncherManager.shared.openAccessibilitySettings()
+    }
+
+    func cancelInteraction() {
+        holdTask?.cancel()
+        holdTask = nil
+        _ = pointerInteraction.end()
+        isHovered = false
+        isPressed = false
+        hidePreview()
+    }
+
     override func rightMouseDown(with event: NSEvent) {
+        cancelInteraction()
         let menu = createContextMenu()
         menu.popUp(
             positioning: nil,
@@ -312,6 +379,7 @@ private final class LauncherIconView: NSView {
     }
 
     func updateApplication(_ url: URL?, displayName: String) {
+        cancelInteraction()
         applicationURL = url
         self.displayName = displayName
         imageView.toolTip = displayName
@@ -320,8 +388,8 @@ private final class LauncherIconView: NSView {
 
     func updateSize(_ size: LauncherSize) {
         launcherSize = size
-        frame = NSRect(origin: .zero, size: NSSize(width: size.points, height: size.points))
-        imageView.frame = bounds
+        frame = NSRect(origin: .zero, size: NSSize(width: size.panelSide, height: size.panelSide))
+        imageView.frame = size.artworkFrame
         updateIndicatorLayout()
         updateTrackingAreas()
     }
@@ -334,7 +402,7 @@ private final class LauncherIconView: NSView {
 
     func updateEffectStyle(_ style: LauncherEffectStyle) {
         effectStyle = style
-        applyInteractionAppearance(animated: false)
+        applyInteractionAppearance()
     }
 
     func updateRunningState(_ running: Bool) {
@@ -359,21 +427,33 @@ private final class LauncherIconView: NSView {
         menu.setSubmenu(profilesMenu, for: profilesItem)
         menu.addItem(profilesItem)
 
+        let login = LoginItemController.shared
+        login.refresh()
+        let start = item("Start at Login", #selector(toggleLogin))
+        start.state = login.needsApproval ? .mixed : (login.isEnabled ? .on : .off)
+        start.toolTip = "Start LazyLauncher when you sign in to this Mac"
+        menu.addItem(start)
+
         menu.addItem(.separator())
         menu.addItem(item("Open Application", #selector(openApplication)))
+        let reveal = item("Find in Finder", #selector(findInFinder))
+        reveal.toolTip = "Show \(displayName) in Finder"
+        menu.addItem(reveal)
         menu.addItem(.separator())
         menu.addItem(item("Reassign Application…", #selector(reassignApplication)))
 
-        let sizeItem = NSMenuItem(title: "Size", action: nil, keyEquivalent: "")
-        let sizeMenu = NSMenu()
-        let small = item("Small", #selector(selectSmallSize))
-        let medium = item("Medium", #selector(selectMediumSize))
-        small.state = launcherSize == .small ? .on : .off
-        medium.state = launcherSize == .medium ? .on : .off
-        sizeMenu.addItem(small)
-        sizeMenu.addItem(medium)
-        menu.setSubmenu(sizeMenu, for: sizeItem)
+        let sizeItem = NSMenuItem()
+        sizeItem.view = makeSizeControl()
         menu.addItem(sizeItem)
+
+        if isGrouped() || canGroup() {
+            let layout = NSMenuItem(title: "Layout", action: nil, keyEquivalent: "")
+            let options = NSMenu()
+            options.addItem(item("Horizontal", #selector(arrangeHorizontal)))
+            options.addItem(item("Vertical", #selector(arrangeVertical)))
+            menu.setSubmenu(options, for: layout)
+            menu.addItem(layout)
+        }
 
         let effectsItem = NSMenuItem(title: "Effects", action: nil, keyEquivalent: "")
         let effectsMenu = NSMenu()
@@ -381,18 +461,22 @@ private final class LauncherIconView: NSView {
             let selector: Selector
             switch style {
             case .off: selector = #selector(selectEffectsOff)
-            case .subtle: selector = #selector(selectEffectsSubtle)
+            case .rotation: selector = #selector(selectEffectsRotation)
             case .magnification: selector = #selector(selectEffectsMagnification)
             }
             let styleItem = item(style.title, selector)
             styleItem.state = effectStyle == style ? .on : .off
             effectsMenu.addItem(styleItem)
         }
+        effectsMenu.addItem(.separator())
+        let speed = NSMenuItem()
+        speed.view = makeSpeedControl()
+        effectsMenu.addItem(speed)
         menu.setSubmenu(effectsMenu, for: effectsItem)
         menu.addItem(effectsItem)
 
         let opacityItem = NSMenuItem()
-        opacityItem.view = makeOpacityControl()
+        opacityItem.view = OpacityControl(opacity: launcherOpacity, onChange: onOpacityChange)
         menu.addItem(opacityItem)
         menu.addItem(.separator())
 
@@ -417,25 +501,65 @@ private final class LauncherIconView: NSView {
         return menuItem
     }
 
-    private func makeOpacityControl() -> NSView {
-        let container = NSView(frame: NSRect(x: 0, y: 0, width: 210, height: 34))
-        let label = NSTextField(labelWithString: "Opacity")
-        label.frame = NSRect(x: 14, y: 8, width: 58, height: 18)
+    private weak var speedValueLabel: NSTextField?
 
-        let slider = NSSlider(
-            value: launcherOpacity,
-            minValue: LauncherRecord.minimumOpacity,
-            maxValue: 1,
-            target: self,
-            action: #selector(opacityChanged(_:))
-        )
+    private func makeSpeedControl() -> NSView {
+        let view = NSView(frame: NSRect(x: 0, y: 0, width: 232, height: 56))
+        let label = NSTextField(labelWithString: "Rotation speed")
+        label.frame = NSRect(x: 14, y: 30, width: 156, height: 18)
+        let limits = LauncherConfiguration.speedLimits
+        let speed = LauncherManager.shared.configuration.rotationMultiplier
+        let slider = NSSlider(value: speed, minValue: limits.lowerBound, maxValue: limits.upperBound,
+                              target: self, action: #selector(speedChanged(_:)))
+        slider.setAccessibilityLabel("Rotation speed")
+        slider.frame = NSRect(x: 14, y: 4, width: 204, height: 24)
+        slider.isContinuous = true
+        let amount = NSTextField(labelWithString: String(format: "%.1f×", speed))
+        amount.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+        amount.textColor = .secondaryLabelColor
+        amount.alignment = .right
+        amount.frame = NSRect(x: 164, y: 30, width: 54, height: 18)
+        speedValueLabel = amount
+        view.addSubview(label)
+        view.addSubview(slider)
+        view.addSubview(amount)
+        return view
+    }
+
+    @objc private func speedChanged(_ sender: NSSlider) {
+        let speed = (sender.doubleValue * 10).rounded() / 10
+        speedValueLabel?.stringValue = String(format: "%.1f×", speed)
+        LauncherManager.shared.setRotationSpeed(speed)
+    }
+
+    private func makeSizeControl() -> NSView {
+        let view = NSView(frame: NSRect(x: 0, y: 0, width: 258, height: 34))
+        let label = NSTextField(labelWithString: "Size")
+        label.frame = NSRect(x: 14, y: 8, width: 52, height: 18)
+        let slider = NSSlider(value: launcherSize.points, minValue: Double(LauncherSize.minimum),
+                              maxValue: Double(LauncherSize.maximum), target: self, action: #selector(sizeChanged(_:)))
+        slider.setAccessibilityLabel("Size of all icons")
+        slider.toolTip = "Resize all icons in every profile"
         slider.frame = NSRect(x: 76, y: 5, width: 120, height: 24)
         slider.isContinuous = true
-        slider.toolTip = "Drag to change opacity"
+        let amount = NSTextField(labelWithString: launcherSize.title)
+        amount.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+        amount.textColor = .secondaryLabelColor
+        amount.alignment = .right
+        amount.frame = NSRect(x: 198, y: 8, width: 48, height: 18)
+        sliderValueLabel = amount
+        view.addSubview(label)
+        view.addSubview(slider)
+        view.addSubview(amount)
+        return view
+    }
 
-        container.addSubview(label)
-        container.addSubview(slider)
-        return container
+    private weak var sliderValueLabel: NSTextField?
+
+    @objc private func sizeChanged(_ sender: NSSlider) {
+        let size = LauncherSize(points: Int(sender.doubleValue.rounded()))
+        sliderValueLabel?.stringValue = size.title
+        onSizeChange(size)
     }
 
     @objc private func createNewLauncher() {
@@ -452,16 +576,36 @@ private final class LauncherIconView: NSView {
         else { return }
         onProfileSelect(profileID)
     }
+    @objc private func toggleLogin() {
+        let login = LoginItemController.shared
+        login.refresh()
+        login.setEnabled(!login.isEnabled)
+        if login.errorMessage != nil { ManagerWindowPresenter.shared.show() }
+    }
+
+    @objc private func findInFinder() {
+        guard let applicationURL, FileManager.default.fileExists(atPath: applicationURL.path) else {
+            NSSound.beep()
+            return
+        }
+        NSWorkspace.shared.activateFileViewerSelecting([applicationURL])
+    }
+
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if menuItem.action == #selector(findInFinder) {
+            return applicationURL.map { FileManager.default.fileExists(atPath: $0.path) } ?? false
+        }
+        if menuItem.action == #selector(group) { return canGroup() }
+        if menuItem.action == #selector(quitApplication) { return canQuit() }
+        return true
+    }
+
     @objc private func openApplication() { onActivate() }
     @objc private func reassignApplication() { onReassign() }
-    @objc private func selectSmallSize() { onSizeChange(.small) }
-    @objc private func selectMediumSize() { onSizeChange(.medium) }
-    @objc private func opacityChanged(_ sender: NSSlider) {
-        launcherOpacity = LauncherRecord.clampedOpacity(sender.doubleValue)
-        onOpacityChange(launcherOpacity)
-    }
+    @objc private func arrangeHorizontal() { onLayout(.horizontal) }
+    @objc private func arrangeVertical() { onLayout(.vertical) }
     @objc private func selectEffectsOff() { selectEffectStyle(.off) }
-    @objc private func selectEffectsSubtle() { selectEffectStyle(.subtle) }
+    @objc private func selectEffectsRotation() { selectEffectStyle(.rotation) }
     @objc private func selectEffectsMagnification() { selectEffectStyle(.magnification) }
     @objc private func group() { onGroup() }
     @objc private func ungroup() { onUngroup() }
@@ -475,7 +619,7 @@ private final class LauncherIconView: NSView {
 
     private func updateIcon() {
         if let applicationURL {
-            imageView.image = NSWorkspace.shared.icon(forFile: applicationURL.path)
+            imageView.image = LauncherArtwork.image(for: applicationURL)
             imageView.alphaValue = 1
         } else {
             imageView.image = NSImage(
@@ -487,107 +631,58 @@ private final class LauncherIconView: NSView {
     }
 
     private func setHovered(_ hovered: Bool) {
+        guard hovered != isHovered else { return }
         isHovered = hovered
-        applyInteractionAppearance(animated: true)
+        // Even a quick sweep across the icon should complete one turn.
+        if !hovered && rotationEnd != nil { return }
+        applyInteractionAppearance()
     }
 
     private func setPressed(_ pressed: Bool) {
+        guard pressed != isPressed else { return }
         isPressed = pressed
-        applyInteractionAppearance(animated: true)
+        if !pressed && effectStyle == .rotation { hidePreview(); return }
+        applyInteractionAppearance()
     }
 
-    private func applyInteractionAppearance(animated: Bool) {
-        guard let layer else { return }
-        let baseAlpha: CGFloat = applicationURL == nil ? 0.75 : 1
-
-        if effectStyle == .off {
-            layer.transform = CATransform3DIdentity
-            imageView.alphaValue = baseAlpha
-            imageView.layer?.shadowOpacity = 0
-            return
-        }
-
-        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-            layer.transform = CATransform3DIdentity
-            imageView.alphaValue = isPressed ? baseAlpha * 0.7 : (isHovered ? baseAlpha * 0.84 : baseAlpha)
-            imageView.layer?.shadowOpacity = 0
-            return
-        }
-
-        let scale: CGFloat
-        let lift: CGFloat
-        if isPressed {
-            scale = effectStyle == .magnification ? 0.96 : 0.94
-            lift = 0
-        } else if isHovered {
-            scale = effectStyle.hoverScale
-            lift = effectStyle == .magnification ? 5 : 3
-        } else {
-            scale = 1
-            lift = 0
-        }
-
-        var transform = CATransform3DMakeScale(scale, scale, 1)
-        transform = CATransform3DTranslate(transform, 0, lift, 0)
-        if animated {
-            let animation = CABasicAnimation(keyPath: "transform")
-            animation.duration = effectStyle == .magnification ? 0.2 : 0.14
-            animation.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-            animation.fromValue = layer.presentation()?.transform ?? layer.transform
-            animation.toValue = transform
-            layer.add(animation, forKey: "interaction")
-        }
-        layer.transform = transform
-        imageView.alphaValue = baseAlpha
-        imageView.layer?.shadowColor = NSColor.controlAccentColor.cgColor
-        imageView.layer?.shadowOpacity = isHovered && effectStyle.usesGlow ? 0.38 : 0
-        imageView.layer?.shadowRadius = 8
-        imageView.layer?.shadowOffset = .zero
+    private func hidePreview() {
+        rotationEnd?.cancel()
+        rotationEnd = nil
+        hoverPreview?.hide()
+        imageView.isHidden = false
+        imageView.alphaValue = applicationURL == nil ? 0.75 : 1
     }
 
-    private func animateLaunchFeedback() {
-        guard effectStyle.usesLaunchPulse, let layer else { return }
-        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-            NSAnimationContext.runAnimationGroup { context in
-                context.duration = 0.12
-                imageView.animator().alphaValue = 0.68
-            } completionHandler: { [weak self] in
-                self?.applyInteractionAppearance(animated: true)
+    private func applyInteractionAppearance() {
+        guard let window, isHovered, !isPressed, effectStyle != .off,
+              !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+              let image = imageView.image else {
+            hidePreview()
+            if isPressed { imageView.alphaValue *= 0.7 }
+            return
+        }
+        let preview = hoverPreview ?? LauncherHoverPreview()
+        hoverPreview = preview
+        let duration = LauncherManager.shared.configuration.rotationDuration
+        rotationEnd?.cancel()
+        rotationEnd = nil
+        let artwork = window.convertToScreen(imageView.convert(imageView.bounds, to: nil))
+        preview.show(image: image, frame: artwork, visible: screenFrame, style: effectStyle,
+                     opacity: window.alphaValue * (applicationURL == nil ? 0.75 : 1), parent: window,
+                     rotationDuration: duration)
+        imageView.isHidden = true
+        if effectStyle == .rotation {
+            rotationEnd = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(duration))
+                guard !Task.isCancelled else { return }
+                self?.hidePreview()
             }
-            return
         }
-
-        let ring = CAShapeLayer()
-        ring.frame = bounds
-        ring.path = CGPath(
-            roundedRect: bounds.insetBy(dx: 2, dy: 2),
-            cornerWidth: bounds.width * 0.22,
-            cornerHeight: bounds.height * 0.22,
-            transform: nil
-        )
-        ring.fillColor = NSColor.clear.cgColor
-        ring.strokeColor = NSColor.controlAccentColor.cgColor
-        ring.lineWidth = 2
-        layer.insertSublayer(ring, below: imageView.layer)
-
-        let scale = CABasicAnimation(keyPath: "transform.scale")
-        scale.fromValue = 0.82
-        scale.toValue = 1.25
-        let fade = CABasicAnimation(keyPath: "opacity")
-        fade.fromValue = 0.9
-        fade.toValue = 0
-        let group = CAAnimationGroup()
-        group.animations = [scale, fade]
-        group.duration = 0.3
-        group.timingFunction = CAMediaTimingFunction(name: .easeOut)
-        CATransaction.begin()
-        CATransaction.setCompletionBlock { ring.removeFromSuperlayer() }
-        ring.add(group, forKey: "launch")
-        CATransaction.commit()
     }
 
     @discardableResult
     func animateRemoval() -> TimeInterval {
+        cancelInteraction()
         guard effectStyle != .off else { return 0 }
         let duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
             ? 0.12
@@ -616,10 +711,10 @@ private final class LauncherIconView: NSView {
         let indicatorSize = launcherSize.runningIndicatorSize
         runningIndicator.frame = NSRect(
             x: (bounds.width - indicatorSize.width) / 2,
-            y: 2,
+            y: 0,
             width: indicatorSize.width,
-            height: indicatorSize.height
+            height: min(indicatorSize.height, LauncherSize.markerStrip)
         )
-        runningIndicator.layer?.cornerRadius = indicatorSize.height / 2
+        runningIndicator.layer?.cornerRadius = runningIndicator.frame.height / 2
     }
 }

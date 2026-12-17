@@ -103,7 +103,7 @@ struct LauncherConfigurationTests {
     }
 
     @Test
-    func visualEffectsDefaultToSubtleWhenMissingFromSavedData() throws {
+    func visualEffectsDefaultToRotationWhenMissingFromSavedData() throws {
         let id = UUID()
         let profileID = UUID()
         let json = """
@@ -122,7 +122,7 @@ struct LauncherConfigurationTests {
             from: Data(json.utf8)
         )
 
-        #expect(launcher.effectStyle == .subtle)
+        #expect(launcher.effectStyle == .rotation)
     }
 
     @Test
@@ -138,12 +138,12 @@ struct LauncherConfigurationTests {
     }
 
     @Test
-    func magnificationUsesStrongMotionWithoutColoredFeedback() {
-        #expect(LauncherEffectStyle.magnification.usesGlow == false)
-        #expect(LauncherEffectStyle.magnification.usesLaunchPulse == false)
+    func oldEffectMigratesToRotation() throws {
+        let old = try JSONDecoder().decode(LauncherEffectStyle.self, from: Data(#""subtle""#.utf8))
+        #expect(old == .rotation)
+        #expect(LauncherEffectStyle.allCases.map(\.title) == ["Off", "Rotation", "Magnification"])
         #expect(LauncherEffectStyle.magnification.hoverScale == 1.22)
-        #expect(LauncherEffectStyle.subtle.usesGlow == true)
-        #expect(LauncherEffectStyle.subtle.usesLaunchPulse == true)
+        #expect(LauncherEffectStyle.rotation.hoverScale == 1)
     }
 
     @Test
@@ -161,7 +161,7 @@ struct LauncherConfigurationTests {
             LauncherRecord(
                 profileID: workProfile.id,
                 applicationPath: "/Applications/B.app",
-                effectStyle: .subtle
+                effectStyle: .rotation
             )
         ]
 

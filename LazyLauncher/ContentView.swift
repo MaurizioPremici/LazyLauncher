@@ -19,6 +19,9 @@ struct ContentView: View {
         }
         .padding(22)
         .frame(minWidth: 640, minHeight: 480)
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            loginItem.refresh()
+        }
         .sheet(item: $editor) { editor in
             ProfileEditorSheet(editor: editor, manager: manager)
         }
@@ -34,6 +37,7 @@ struct ContentView: View {
             Text("This also removes the launchers stored in this profile. Linked applications are not affected.")
         }
         .onAppear {
+            loginItem.refresh()
             ManagerWindowPresenter.shared.register {
                 openWindow(id: "manager")
             }
@@ -152,12 +156,15 @@ struct ContentView: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Toggle(
-                    "Open LazyLauncher at Login",
+                    "Start at Login",
                     isOn: Binding(
                         get: { loginItem.isEnabled },
                         set: { loginItem.setEnabled($0) }
                     )
                 )
+                if loginItem.needsApproval {
+                    Button("Allow in Login Items…") { loginItem.openSettings() }
+                }
                 Spacer()
                 if manager.accessibilityGranted {
                     Label("Accessibility enabled", systemImage: "checkmark.shield")
