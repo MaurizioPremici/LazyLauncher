@@ -86,7 +86,7 @@ final class LauncherManager: ObservableObject {
             applicationPath: url.path,
             bundleIdentifier: Bundle(url: url)?.bundleIdentifier,
             size: configuration.preferredSize ?? .small,
-            effectStyle: launchers.first?.effectStyle ?? .rotation
+            effectStyle: configuration.defaultEffect
         )
         configuration.launchers.append(record)
         createWindows(for: record)
@@ -166,16 +166,22 @@ final class LauncherManager: ObservableObject {
         ).isEmpty
     }
 
-    func setSizeForAllLaunchers(_ size: LauncherSize) {
-        guard configuration.launchers.contains(where: { $0.size != size }) else { return }
+    func setSize(_ size: LauncherSize, for id: UUID, scope: IconScope) {
+        guard configuration.launchers.contains(where: {
+            (scope == .allIcons || $0.id == id) && $0.size != size
+        }) else { return }
         persistControllerPositions(for: launchers.map(\.id))
-        configuration.resizeAll(to: size, screens: visibleAreas)
+        configuration.resize(to: size, for: id, scope: scope, screens: visibleAreas)
         for record in launchers {
             for (display, controller) in controllers[record.id] ?? [:] {
                 guard let p = record.positions[display] else { continue }
-                controller.updateSize(size, frame: NSRect(
-                    x: p.x, y: p.y, width: size.panelSide, height: size.panelSide
-                ))
+                let side = record.size.panelSide
+                let rect = NSRect(x: p.x, y: p.y, width: side, height: side)
+                if scope == .allIcons || record.id == id {
+                    controller.updateSize(record.size, frame: rect)
+                } else if controller.frame?.origin != rect.origin {
+                    controller.setOrigin(rect.origin)
+                }
             }
         }
         save()
@@ -194,7 +200,7 @@ final class LauncherManager: ObservableObject {
         save()
     }
 
-    func setOpacity(_ opacity: Double, for launcherID: UUID, scope: OpacityScope) {
+    func setOpacity(_ opacity: Double, for launcherID: UUID, scope: IconScope) {
         guard launcherIndex(launcherID) != nil else { return }
         let changed = configuration.setOpacity(opacity, for: launcherID, scope: scope)
         guard !changed.isEmpty else { return }
@@ -210,10 +216,10 @@ final class LauncherManager: ObservableObject {
         save()
     }
 
-    func setEffectStyleForAllLaunchers(_ style: LauncherEffectStyle) {
-        configuration.setEffectStyleForAllLaunchers(style)
-        controllers.values.flatMap(\.values).forEach {
-            $0.updateEffectStyle(style)
+    func setEffect(_ style: LauncherEffectStyle, for id: UUID, scope: IconScope) {
+        configuration.setEffect(style, for: id, scope: scope)
+        for (key, windows) in controllers where scope == .allIcons || key == id {
+            windows.values.forEach { $0.updateEffectStyle(style) }
         }
         save()
     }
@@ -359,11 +365,11 @@ final class LauncherManager: ObservableObject {
             onProfileSelect: { [weak self] in self?.activateProfile(id: $0) },
             onActivate: { [weak self] in self?.activateLauncher(id: launcher.id) },
             onReassign: { [weak self] in self?.reassignLauncher(id: launcher.id) },
-            onSizeChange: { [weak self] in self?.setSizeForAllLaunchers($0) },
+            onSizeChange: { [weak self] in self?.setSize($0, for: launcher.id, scope: $1) },
             onLayout: { [weak self] in self?.arrange($0, for: launcher.id, on: screenID) },
             onOpacityChange: { [weak self] in self?.setOpacity($0, for: launcher.id, scope: $1) },
             onEffectStyleChange: { [weak self] in
-                self?.setEffectStyleForAllLaunchers($0)
+                self?.setEffect($0, for: launcher.id, scope: $1)
             },
             canGroup: { [weak self] in self?.canGroup(launcher.id) ?? false },
             isGrouped: { [weak self] in

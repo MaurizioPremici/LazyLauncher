@@ -141,8 +141,8 @@ struct LauncherConfigurationTests {
     func oldEffectMigratesToRotation() throws {
         let old = try JSONDecoder().decode(LauncherEffectStyle.self, from: Data(#""subtle""#.utf8))
         #expect(old == .rotation)
-        #expect(LauncherEffectStyle.allCases.map(\.title) == ["Off", "Rotation", "Magnification"])
-        #expect(LauncherEffectStyle.magnification.hoverScale == 1.22)
+        #expect(LauncherEffectStyle.allCases.map(\.title) == ["Off", "Rotation", "Magnification", "Splash", "Fire"])
+        #expect(LauncherEffectStyle.magnification.hoverScale == 1.70)
         #expect(LauncherEffectStyle.rotation.hoverScale == 1)
     }
 
@@ -165,7 +165,12 @@ struct LauncherConfigurationTests {
             )
         ]
 
-        configuration.setEffectStyleForAllLaunchers(.magnification)
+        let id = configuration.launchers[0].id
+        configuration.setEffect(.magnification, for: id, scope: .thisIcon)
+        #expect(configuration.launchers.map(\.effectStyle) == [.magnification, .rotation])
+        #expect(configuration.defaultEffect == .off)
+        configuration.setEffect(.magnification, for: id, scope: .allIcons)
+        #expect(configuration.defaultEffect == .magnification)
 
         #expect(configuration.launchers.allSatisfy {
             $0.effectStyle == .magnification

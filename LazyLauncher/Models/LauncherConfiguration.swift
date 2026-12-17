@@ -1,5 +1,7 @@
 import Foundation
 
+enum IconScope { case thisIcon, allIcons }
+
 struct SavedPosition: Codable, Equatable {
     var x: Double
     var y: Double
@@ -9,29 +11,46 @@ enum LauncherEffectStyle: String, Codable, CaseIterable, Equatable {
     case off
     case rotation
     case magnification
+    case splash
+    case fire
 
     var title: String {
         switch self {
         case .off: return "Off"
         case .rotation: return "Rotation"
         case .magnification: return "Magnification"
+        case .splash: return "Splash"
+        case .fire: return "Fire"
         }
     }
 
-    var hoverScale: CGFloat { self == .magnification ? 1.22 : 1 }
+    var hoverScale: CGFloat { self == .magnification ? 1.70 : 1 }
+    var usesParticles: Bool { self == .splash || self == .fire }
+
+    var symbol: String {
+        switch self {
+        case .off: return "circle.slash"
+        case .rotation: return "arrow.clockwise"
+        case .magnification: return "plus.magnifyingglass"
+        case .splash: return "drop.fill"
+        case .fire: return "flame.fill"
+        }
+    }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.singleValueContainer()
         let value = try container.decode(String.self)
         switch value {
-        case Self.off.rawValue: self = .off
-        case Self.rotation.rawValue, "subtle": self = .rotation
-        case Self.magnification.rawValue, "playful": self = .magnification
+        case "subtle": self = .rotation
+        case "playful": self = .magnification
         default:
-            throw DecodingError.dataCorruptedError(
-                in: container,
-                debugDescription: "Unknown launcher effect style: \(value)"
-            )
+            guard let style = Self(rawValue: value) else {
+                throw DecodingError.dataCorruptedError(
+                    in: container,
+                    debugDescription: "Unknown launcher effect style: \(value)"
+                )
+            }
+            self = style
         }
     }
 
@@ -145,6 +164,9 @@ struct LauncherConfiguration: Codable, Equatable {
     var launchers: [LauncherRecord]
     var preferredSize: LauncherSize?
     var rotationSpeed: Double?
+    var preferredEffect: LauncherEffectStyle?
+
+    var defaultEffect: LauncherEffectStyle { preferredEffect ?? launchers.first?.effectStyle ?? .rotation }
 
     static let speedLimits = 0.5...3.0
     var rotationMultiplier: Double {
@@ -211,7 +233,7 @@ struct LauncherConfiguration: Codable, Equatable {
     }
 
     @discardableResult
-    mutating func setOpacity(_ opacity: Double, for id: UUID, scope: OpacityScope) -> [UUID] {
+    mutating func setOpacity(_ opacity: Double, for id: UUID, scope: IconScope) -> [UUID] {
         let value = LauncherRecord.clampedOpacity(opacity)
         var changed: [UUID] = []
         for i in launchers.indices where scope == .allIcons || launchers[i].id == id {
@@ -222,11 +244,11 @@ struct LauncherConfiguration: Codable, Equatable {
         return changed
     }
 
-    mutating func setEffectStyleForAllLaunchers(
-        _ style: LauncherEffectStyle
-    ) {
-        for index in launchers.indices {
-            launchers[index].effectStyle = style
+    mutating func setEffect(_ style: LauncherEffectStyle, for id: UUID, scope: IconScope) {
+        // A custom effect on the first icon must not change the default for new icons.
+        preferredEffect = scope == .allIcons ? style : defaultEffect
+        for i in launchers.indices where scope == .allIcons || launchers[i].id == id {
+            launchers[i].effectStyle = style
         }
     }
 

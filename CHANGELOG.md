@@ -2,6 +2,14 @@
 
 All notable changes to LazyLauncher are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses semantic versioning.
 
+## [0.4.0] - 2026-12-17
+
+- Choose This icon or All icons for size, opacity, and hover effects.
+- Select Splash or Fire for moving icons with water, sparks, and a smooth fade.
+- Magnify now grows to 170% and eases back to the original size.
+- The widget menu keeps appearance controls together and fits beside the icon near screen edges.
+- Bars with mixed icon sizes keep consistent spacing horizontally and vertically.
+
 ## [0.3.1] - 2026-12-17
 
 ### Added

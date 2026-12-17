@@ -33,10 +33,10 @@ LazyLauncher complements the Dock without changing any macOS system component or
 - Floating panels visible across macOS Spaces, including full-screen Spaces.
 - One launcher copy per connected display with independent saved positions.
 - Application launch, activation, unhide, minimized-window restore, and raise behavior.
-- A global size slider from 48 to 120 points, starting at 48.
-- The opacity slider displays a live percentage and can adjust one icon or all icons.
-- Global `Off`, `Rotation`, and `Magnification` effects. A short hover starts one complete turn at the selected speed.
-- Dock-style magnification without a colored background or continuous animation.
+- Apply size (48–120 pt), opacity (25–100%), and hover effects to one icon or all profiles.
+- Choose Off, Rotate, Magnify, Splash, or Fire directly in the widget menu.
+- Smooth magnification up to 170% with a gentle return to the original size.
+- Animated water and flames move with the icon and fade out when the pointer leaves.
 - Thin green running-state line beneath active applications.
 - Grouping and independent horizontal or vertical alignment on each display.
 - User-defined profiles with immediate switching from the widget menu or manager.
@@ -85,35 +85,20 @@ The first launch creates the local configuration at:
 5. Hold a running app’s icon for about 0.45 seconds to choose between its open windows. Dragging cancels the hold.
 6. Right-click a widget to manage its application, appearance, group, or profile.
 
-The widget menu includes the following controls.
+### Widget menu
 
-```text
-Show Manager
-New Launcher…
-Profiles
-Start at Login
-Open Application
-Find in Finder
-Reassign Application…
-Size [48–120 pt]
-Layout
-  Horizontal
-  Vertical
-Effects
-  Off
-  Rotation
-  Magnification
-  Rotation speed [0.5×–3×]
-Opacity [25–100%]
-  This icon | All icons
-Group / Ungroup
-Quit Application
-Remove Widget
-```
+The top section opens or shows the linked app, reveals it in Finder, or requests a normal quit. The widget stays in place when you quit the app.
 
-`Quit Application` requests a normal macOS application termination and leaves the widget in place. `Remove Widget` removes only the selected launcher and does not terminate the linked application.
+Each menu opens with **This icon** selected. Choose **All icons** before adjusting Size, Opacity, or Hover effect to change every profile. Selecting a scope by itself leaves everything unchanged. Icons stay close together even when their sizes differ.
 
-Size and effects apply across all profiles. Layout controls the current group or the ungrouped icons on the display where you open the menu. Icons remain close together when resized. Each menu opens with This icon selected. Choose All icons before moving the opacity slider to apply the percentage across profiles. Start at Login controls LazyLauncher. Find in Finder reveals the linked app, or LazyLauncher itself when used from the menu bar.
+- **Rotate** completes one turn. Reopen the menu to set rotation speed for all icons from 0.5× to 3×.
+- **Magnify** eases in and out while keeping the click target fixed.
+- **Splash** and **Fire** use Metal to animate water, flames, and the icon. The animation stops after a short fade. Magnification is the fallback if Metal is unavailable.
+- **Off** disables hover effects. All effects respect the macOS Reduce Motion setting.
+
+Use **Layout** to group icons or arrange them horizontally or vertically on this display. **Profiles** changes the active profile. **LazyLauncher** contains Show Manager, New Launcher, and Start at Login.
+
+**Change App** assigns a different application to this icon. **Remove Widget** removes the shortcut and leaves its application running.
 
 ## Profiles and groups
 

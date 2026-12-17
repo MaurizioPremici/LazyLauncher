@@ -20,10 +20,10 @@ final class FloatingLauncherWindowController: NSWindowController {
         onProfileSelect: @escaping @MainActor (UUID) -> Void,
         onActivate: @escaping @MainActor () -> Void,
         onReassign: @escaping @MainActor () -> Void,
-        onSizeChange: @escaping @MainActor (LauncherSize) -> Void,
+        onSizeChange: @escaping @MainActor (LauncherSize, IconScope) -> Void,
         onLayout: @escaping @MainActor (LauncherLayout) -> Void,
-        onOpacityChange: @escaping @MainActor (Double, OpacityScope) -> Void,
-        onEffectStyleChange: @escaping @MainActor (LauncherEffectStyle) -> Void,
+        onOpacityChange: @escaping @MainActor (Double, IconScope) -> Void,
+        onEffectStyleChange: @escaping @MainActor (LauncherEffectStyle, IconScope) -> Void,
         canGroup: @escaping @MainActor () -> Bool,
         isGrouped: @escaping @MainActor () -> Bool,
         onGroup: @escaping @MainActor () -> Void,
@@ -160,10 +160,10 @@ private final class LauncherIconView: NSView, NSMenuItemValidation {
     private let onProfileSelect: @MainActor (UUID) -> Void
     private let onActivate: @MainActor () -> Void
     private let onReassign: @MainActor () -> Void
-    private let onSizeChange: @MainActor (LauncherSize) -> Void
+    private let onSizeChange: @MainActor (LauncherSize, IconScope) -> Void
     private let onLayout: @MainActor (LauncherLayout) -> Void
-    private let onOpacityChange: @MainActor (Double, OpacityScope) -> Void
-    private let onEffectStyleChange: @MainActor (LauncherEffectStyle) -> Void
+    private let onOpacityChange: @MainActor (Double, IconScope) -> Void
+    private let onEffectStyleChange: @MainActor (LauncherEffectStyle, IconScope) -> Void
     private let canGroup: @MainActor () -> Bool
     private let isGrouped: @MainActor () -> Bool
     private let onGroup: @MainActor () -> Void
@@ -197,10 +197,10 @@ private final class LauncherIconView: NSView, NSMenuItemValidation {
         onProfileSelect: @escaping @MainActor (UUID) -> Void,
         onActivate: @escaping @MainActor () -> Void,
         onReassign: @escaping @MainActor () -> Void,
-        onSizeChange: @escaping @MainActor (LauncherSize) -> Void,
+        onSizeChange: @escaping @MainActor (LauncherSize, IconScope) -> Void,
         onLayout: @escaping @MainActor (LauncherLayout) -> Void,
-        onOpacityChange: @escaping @MainActor (Double, OpacityScope) -> Void,
-        onEffectStyleChange: @escaping @MainActor (LauncherEffectStyle) -> Void,
+        onOpacityChange: @escaping @MainActor (Double, IconScope) -> Void,
+        onEffectStyleChange: @escaping @MainActor (LauncherEffectStyle, IconScope) -> Void,
         canGroup: @escaping @MainActor () -> Bool,
         isGrouped: @escaping @MainActor () -> Bool,
         onGroup: @escaping @MainActor () -> Void,
@@ -343,9 +343,7 @@ private final class LauncherIconView: NSView, NSMenuItemValidation {
         } else {
             menu.addItem(item("Enable Accessibility…", #selector(enableAccessibility)))
         }
-        let opensLeft = (window?.frame.midX ?? 0) > screenFrame.midX
-        let x = opensLeft ? -menu.size.width - 6 : bounds.maxX + 6
-        menu.popUp(positioning: nil, at: NSPoint(x: x, y: bounds.maxY), in: self)
+        showBesideIcon(menu)
         _ = pointerInteraction.end()
         setHovered(window?.frame.contains(NSEvent.mouseLocation) == true)
     }
@@ -370,12 +368,13 @@ private final class LauncherIconView: NSView, NSMenuItemValidation {
 
     override func rightMouseDown(with event: NSEvent) {
         cancelInteraction()
-        let menu = createContextMenu()
-        menu.popUp(
-            positioning: nil,
-            at: convert(event.locationInWindow, from: nil),
-            in: self
-        )
+        showBesideIcon(createContextMenu())
+    }
+
+    private func showBesideIcon(_ menu: NSMenu) {
+        guard let window else { return }
+        let point = LauncherMenuPlacement.origin(for: menu.size, icon: window.frame, screen: screenFrame)
+        menu.popUp(positioning: nil, at: point, in: nil)
     }
 
     func updateApplication(_ url: URL?, displayName: String) {
@@ -412,113 +411,101 @@ private final class LauncherIconView: NSView, NSMenuItemValidation {
 
     private func createContextMenu() -> NSMenu {
         let menu = NSMenu()
-        menu.addItem(item("Show Manager", #selector(showManager)))
-        menu.addItem(item("New Launcher…", #selector(createNewLauncher)))
+        let open = item(isRunning ? "Show \(displayName)" : "Open \(displayName)", #selector(openApplication))
+        open.image = imageView.image?.copy() as? NSImage
+        open.image?.size = NSSize(width: 24, height: 24)
+        if isRunning { open.subtitle = "Hold the icon to choose a window" }
+        menu.addItem(open)
+        menu.addItem(item("Find in Finder", #selector(findInFinder), "folder"))
+        if canQuit() { menu.addItem(item("Quit \(displayName)", #selector(quitApplication), "power")) }
+        menu.addItem(.separator())
 
-        let profilesItem = NSMenuItem(title: "Profiles", action: nil, keyEquivalent: "")
-        let profilesMenu = NSMenu()
-        let selectedProfileID = activeProfileID()
-        for profile in profiles() {
-            let profileItem = item(profile.name, #selector(selectProfile(_:)))
-            profileItem.representedObject = profile.id.uuidString
-            profileItem.state = profile.id == selectedProfileID ? .on : .off
-            profilesMenu.addItem(profileItem)
+        let appearance = NSMenuItem()
+        appearance.view = AppearanceControl(size: launcherSize, opacity: launcherOpacity, effect: effectStyle,
+                                            onSize: onSizeChange, onOpacity: onOpacityChange,
+                                            onEffect: onEffectStyleChange)
+        menu.addItem(appearance)
+        if effectStyle == .rotation {
+            let speed = NSMenuItem()
+            speed.view = makeSpeedControl()
+            menu.addItem(speed)
         }
-        menu.setSubmenu(profilesMenu, for: profilesItem)
-        menu.addItem(profilesItem)
-
-        let login = LoginItemController.shared
-        login.refresh()
-        let start = item("Start at Login", #selector(toggleLogin))
-        start.state = login.needsApproval ? .mixed : (login.isEnabled ? .on : .off)
-        start.toolTip = "Start LazyLauncher when you sign in to this Mac"
-        menu.addItem(start)
-
         menu.addItem(.separator())
-        menu.addItem(item("Open Application", #selector(openApplication)))
-        let reveal = item("Find in Finder", #selector(findInFinder))
-        reveal.toolTip = "Show \(displayName) in Finder"
-        menu.addItem(reveal)
-        menu.addItem(.separator())
-        menu.addItem(item("Reassign Application…", #selector(reassignApplication)))
-
-        let sizeItem = NSMenuItem()
-        sizeItem.view = makeSizeControl()
-        menu.addItem(sizeItem)
 
         if isGrouped() || canGroup() {
-            let layout = NSMenuItem(title: "Layout", action: nil, keyEquivalent: "")
-            let options = NSMenu()
-            options.addItem(item("Horizontal", #selector(arrangeHorizontal)))
-            options.addItem(item("Vertical", #selector(arrangeVertical)))
-            menu.setSubmenu(options, for: layout)
-            menu.addItem(layout)
+            let layout = submenu("Layout", symbol: "rectangle.3.group", in: menu)
+            layout.addItem(item("Horizontal", #selector(arrangeHorizontal), "arrow.left.and.right"))
+            layout.addItem(item("Vertical", #selector(arrangeVertical), "arrow.up.and.down"))
+            layout.addItem(.separator())
+            layout.addItem(isGrouped() ? item("Ungroup", #selector(ungroup), "square.on.square")
+                           : item("Group Icons", #selector(group), "square.stack"))
         }
 
-        let effectsItem = NSMenuItem(title: "Effects", action: nil, keyEquivalent: "")
-        let effectsMenu = NSMenu()
-        for style in LauncherEffectStyle.allCases {
-            let selector: Selector
-            switch style {
-            case .off: selector = #selector(selectEffectsOff)
-            case .rotation: selector = #selector(selectEffectsRotation)
-            case .magnification: selector = #selector(selectEffectsMagnification)
-            }
-            let styleItem = item(style.title, selector)
-            styleItem.state = effectStyle == style ? .on : .off
-            effectsMenu.addItem(styleItem)
+        let allProfiles = profiles()
+        let selected = activeProfileID()
+        let profileMenu = submenu("Profiles", symbol: "person.crop.circle", in: menu,
+                                  subtitle: allProfiles.first { $0.id == selected }?.name)
+        for profile in allProfiles {
+            let entry = item(profile.name, #selector(selectProfile(_:)))
+            entry.representedObject = profile.id.uuidString
+            entry.state = profile.id == selected ? .on : .off
+            profileMenu.addItem(entry)
         }
-        effectsMenu.addItem(.separator())
-        let speed = NSMenuItem()
-        speed.view = makeSpeedControl()
-        effectsMenu.addItem(speed)
-        menu.setSubmenu(effectsMenu, for: effectsItem)
-        menu.addItem(effectsItem)
 
-        let opacityItem = NSMenuItem()
-        opacityItem.view = OpacityControl(opacity: launcherOpacity, onChange: onOpacityChange)
-        menu.addItem(opacityItem)
+        let settings = submenu("LazyLauncher", symbol: "gearshape", in: menu)
+        settings.addItem(item("Show Manager", #selector(showManager), "rectangle.grid.2x2"))
+        settings.addItem(item("New Launcher…", #selector(createNewLauncher), "plus"))
+        settings.addItem(.separator())
+        let login = LoginItemController.shared
+        login.refresh()
+        let start = item("Start at Login", #selector(toggleLogin), "power")
+        start.state = login.needsApproval ? .mixed : (login.isEnabled ? .on : .off)
+        settings.addItem(start)
+
         menu.addItem(.separator())
-
-        if isGrouped() {
-            menu.addItem(item("Ungroup", #selector(ungroup)))
-        } else {
-            let group = item("Group", #selector(group))
-            group.isEnabled = canGroup()
-            menu.addItem(group)
-        }
-        menu.addItem(.separator())
-        let quit = item("Quit Application", #selector(quitApplication))
-        quit.isEnabled = canQuit()
-        menu.addItem(quit)
-        menu.addItem(item("Remove Widget", #selector(removeWidget)))
+        menu.addItem(item("Change App…", #selector(reassignApplication), "arrow.triangle.2.circlepath"))
+        menu.addItem(item("Remove Widget", #selector(removeWidget), "trash"))
         return menu
     }
 
-    private func item(_ title: String, _ action: Selector) -> NSMenuItem {
+    private func submenu(_ title: String, symbol: String, in menu: NSMenu,
+                         subtitle: String? = nil) -> NSMenu {
+        let entry = item(title, nil, symbol)
+        entry.subtitle = subtitle
+        let options = NSMenu(title: title)
+        entry.submenu = options
+        menu.addItem(entry)
+        return options
+    }
+
+    private func item(_ title: String, _ action: Selector?, _ symbol: String? = nil) -> NSMenuItem {
         let menuItem = NSMenuItem(title: title, action: action, keyEquivalent: "")
         menuItem.target = self
+        if let symbol {
+            menuItem.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+        }
         return menuItem
     }
 
     private weak var speedValueLabel: NSTextField?
 
     private func makeSpeedControl() -> NSView {
-        let view = NSView(frame: NSRect(x: 0, y: 0, width: 232, height: 56))
+        let view = NSView(frame: NSRect(x: 0, y: 0, width: AppearanceControl.width, height: 38))
         let label = NSTextField(labelWithString: "Rotation speed")
-        label.frame = NSRect(x: 14, y: 30, width: 156, height: 18)
+        label.frame = NSRect(x: 14, y: 14, width: 110, height: 18)
         let limits = LauncherConfiguration.speedLimits
         let speed = LauncherManager.shared.configuration.rotationMultiplier
         let slider = NSSlider(value: speed, minValue: limits.lowerBound, maxValue: limits.upperBound,
                               target: self, action: #selector(speedChanged(_:)))
-        slider.setAccessibilityLabel("Rotation speed")
-        slider.frame = NSRect(x: 14, y: 4, width: 204, height: 24)
+        slider.setAccessibilityLabel("Rotation speed for all icons")
+        slider.toolTip = "Rotation speed for all icons"
+        slider.frame = NSRect(x: 126, y: 11, width: 128, height: 24)
         slider.isContinuous = true
         let amount = NSTextField(labelWithString: String(format: "%.1f×", speed))
         amount.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
         amount.textColor = .secondaryLabelColor
         amount.alignment = .right
-        amount.frame = NSRect(x: 164, y: 30, width: 54, height: 18)
+        amount.frame = NSRect(x: 256, y: 14, width: 54, height: 18)
         speedValueLabel = amount
         view.addSubview(label)
         view.addSubview(slider)
@@ -530,36 +517,6 @@ private final class LauncherIconView: NSView, NSMenuItemValidation {
         let speed = (sender.doubleValue * 10).rounded() / 10
         speedValueLabel?.stringValue = String(format: "%.1f×", speed)
         LauncherManager.shared.setRotationSpeed(speed)
-    }
-
-    private func makeSizeControl() -> NSView {
-        let view = NSView(frame: NSRect(x: 0, y: 0, width: 258, height: 34))
-        let label = NSTextField(labelWithString: "Size")
-        label.frame = NSRect(x: 14, y: 8, width: 52, height: 18)
-        let slider = NSSlider(value: launcherSize.points, minValue: Double(LauncherSize.minimum),
-                              maxValue: Double(LauncherSize.maximum), target: self, action: #selector(sizeChanged(_:)))
-        slider.setAccessibilityLabel("Size of all icons")
-        slider.toolTip = "Resize all icons in every profile"
-        slider.frame = NSRect(x: 76, y: 5, width: 120, height: 24)
-        slider.isContinuous = true
-        let amount = NSTextField(labelWithString: launcherSize.title)
-        amount.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
-        amount.textColor = .secondaryLabelColor
-        amount.alignment = .right
-        amount.frame = NSRect(x: 198, y: 8, width: 48, height: 18)
-        sliderValueLabel = amount
-        view.addSubview(label)
-        view.addSubview(slider)
-        view.addSubview(amount)
-        return view
-    }
-
-    private weak var sliderValueLabel: NSTextField?
-
-    @objc private func sizeChanged(_ sender: NSSlider) {
-        let size = LauncherSize(points: Int(sender.doubleValue.rounded()))
-        sliderValueLabel?.stringValue = size.title
-        onSizeChange(size)
     }
 
     @objc private func createNewLauncher() {
@@ -604,18 +561,10 @@ private final class LauncherIconView: NSView, NSMenuItemValidation {
     @objc private func reassignApplication() { onReassign() }
     @objc private func arrangeHorizontal() { onLayout(.horizontal) }
     @objc private func arrangeVertical() { onLayout(.vertical) }
-    @objc private func selectEffectsOff() { selectEffectStyle(.off) }
-    @objc private func selectEffectsRotation() { selectEffectStyle(.rotation) }
-    @objc private func selectEffectsMagnification() { selectEffectStyle(.magnification) }
     @objc private func group() { onGroup() }
     @objc private func ungroup() { onUngroup() }
     @objc private func quitApplication() { onQuit() }
     @objc private func removeWidget() { onRemove() }
-
-    private func selectEffectStyle(_ style: LauncherEffectStyle) {
-        updateEffectStyle(style)
-        onEffectStyleChange(style)
-    }
 
     private func updateIcon() {
         if let applicationURL {
@@ -635,6 +584,10 @@ private final class LauncherIconView: NSView, NSMenuItemValidation {
         isHovered = hovered
         // Even a quick sweep across the icon should complete one turn.
         if !hovered && rotationEnd != nil { return }
+        if !hovered, let preview = hoverPreview, preview.hasExitAnimation {
+            preview.fadeOut { [weak self] in self?.hidePreview() }
+            return
+        }
         applyInteractionAppearance()
     }
 

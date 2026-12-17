@@ -32,7 +32,7 @@ struct CompactBarTests {
         #expect(!again)
         for n in [59, 120, 48, 65, 90, 50, 59] {
             let size = LauncherSize(points: n)
-            config.resizeAll(to: size, screens: displays)
+            config.resize(to: size, for: config.launchers[0].id, scope: .allIcons, screens: displays)
             for i in 1..<config.launchers.count {
                 let previous = config.launchers[i-1].positions
                 let current = config.launchers[i].positions
@@ -58,6 +58,74 @@ struct CompactBarTests {
         #expect(before == config.launchers.map { $0.positions["a"] })
     }
 
+    @Test
+    func resizingInAFreeBarLeavesAnUnrelatedShortcutInPlace() throws {
+        var config = sample(grouped: false)
+        config.compactLegacyBars(screens: displays)
+        let detached = SavedPosition(x: 530, y: 440)
+        config.launchers[5].positions["a"] = detached
+        let id = config.launchers[2].id
+        config.resize(to: LauncherSize(points: 110), for: id, scope: .thisIcon, screens: displays)
+        let selected = try #require(config.launchers[2].positions["a"])
+        let next = try #require(config.launchers[3].positions["a"])
+        #expect(next.y - selected.y == Double(config.launchers[2].size.panelSide + LauncherLayout.gap))
+        #expect(config.launchers[5].positions["a"] == detached)
+    }
+
+    @Test(arguments: [true, false])
+    func mixedSizesKeepBothBarsTightAndReturnToTheirOrigins(grouped: Bool) throws {
+        var config = sample(grouped: grouped)
+        config.compactLegacyBars(screens: displays)
+        let before = config.launchers
+        let id = before[2].id
+        for points in [120, 48, 77, 95, 59] {
+            config.resize(to: LauncherSize(points: points), for: id, scope: .thisIcon, screens: displays)
+            #expect(config.preferredSize == nil)
+            #expect(config.launchers[2].size.points == CGFloat(points))
+            for (i, record) in config.launchers.enumerated() {
+                if record.id != id { #expect(record.size == before[i].size) }
+                guard i > 0 else { continue }
+                let prev = config.launchers[i - 1]
+                let pitch = Double(prev.size.panelSide + LauncherLayout.gap)
+                let a = try #require(record.positions["a"])
+                let b = try #require(record.positions["b"])
+                let previousA = try #require(prev.positions["a"])
+                let previousB = try #require(prev.positions["b"])
+                #expect(a.y - previousA.y == pitch)
+                #expect(b.x - previousB.x == pitch)
+            }
+        }
+        #expect(before == config.launchers)
+    }
+
+    @Test @MainActor
+    func sizeAndEffectFollowTheSameSelectionAsOpacity() throws {
+        var sizes: [Int] = []
+        var scopes: [IconScope] = []
+        var styles: [LauncherEffectStyle] = []
+        let view = AppearanceControl(size: .medium, opacity: 0.6, effect: .rotation, onSize: { size, scope in
+            sizes.append(Int(size.points))
+            scopes.append(scope)
+        }, onOpacity: { _, _ in }, onEffect: { effect, scope in
+            styles.append(effect)
+            scopes.append(scope)
+        })
+        let slider = try #require(view.subviews.compactMap { $0 as? NSSlider }.first { $0.maxValue == 120 })
+        let selector = try #require(view.subviews.compactMap { $0 as? NSSegmentedControl }.first)
+        let buttons = view.subviews.compactMap { $0 as? NSButton }
+        #expect(buttons.count == 5)
+        for (index, name) in ["Magnify", "Splash"].enumerated() {
+            if index == 1 { selector.selectedSegment = 1 }
+            slider.doubleValue = Double(60 + index)
+            _ = slider.sendAction(slider.action, to: slider.target)
+            let button = try #require(buttons.first { $0.title == name })
+            _ = button.sendAction(button.action, to: button.target)
+        }
+        #expect(sizes == [60, 61])
+        #expect(styles == [.magnification, .splash])
+        #expect(scopes == [.thisIcon, .thisIcon, .allIcons, .allIcons])
+    }
+
     @Test @MainActor
     func opacityControlDefaultsToSelectedIconAndUsesIntegerPercentages() throws {
         var config = sample(grouped: true)
@@ -65,10 +133,10 @@ struct CompactBarTests {
         let created = config.createProfile(named: "Second")
         let profile = try #require(created)
         config.launchers.append(LauncherRecord(profileID: profile.id, applicationPath: "/Other.app"))
-        let view = OpacityControl(opacity: 0.73) { value, scope in
+        let view = AppearanceControl(size: .small, opacity: 0.73, effect: .rotation, onSize: { _, _ in }, onOpacity: { value, scope in
             config.setOpacity(value, for: first, scope: scope)
-        }
-        let slider = try #require(view.subviews.compactMap { $0 as? NSSlider }.first)
+        }, onEffect: { _, _ in })
+        let slider = try #require(view.subviews.compactMap { $0 as? NSSlider }.first { $0.maxValue == 100 })
         let scope = try #require(view.subviews.compactMap { $0 as? NSSegmentedControl }.first)
         let amount = try #require(view.subviews.compactMap { $0 as? NSTextField }.first { $0.stringValue == "73%" })
         #expect(scope.selectedSegment == 0)

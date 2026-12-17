@@ -103,7 +103,7 @@ extension LauncherInteractionTests {
                 groupID: i <= 1 ? group : nil
             ))
         }
-        config.resizeAll(to: LauncherSize(points: 93),
+        config.resize(to: LauncherSize(points: 93), for: config.launchers[0].id, scope: .allIcons,
                          screens: ["p": CGRect(x: 0, y: 0, width: 900, height: 700),
                                    "s": CGRect(x: -900, y: 0, width: 900, height: 700)])
         let decoded = try JSONDecoder().decode(LauncherConfiguration.self, from: JSONEncoder().encode(config))

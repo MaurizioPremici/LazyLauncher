@@ -25,9 +25,41 @@ enum LauncherLayout: String, CaseIterable {
         return span.width >= span.height ? .horizontal : .vertical
     }
 
+    /// Loose icons may form several separate bars on the same display. Only
+    /// repack a straight run containing a resized icon, leaving outliers alone.
+    static func resizeLoose(_ frames: [CGRect], sides: [CGFloat], in area: CGRect) -> [CGRect] {
+        var result = frames
+        var remaining = Set(frames.indices)
+        while let seed = remaining.popFirst() {
+            var members = [seed]
+            var cursor = 0
+            while cursor < members.count {
+                let current = frames[members[cursor]]
+                let adjacent = remaining.filter { isBar([current, frames[$0]]) }
+                remaining.subtract(adjacent)
+                members.append(contentsOf: adjacent)
+                cursor += 1
+            }
+            guard members.contains(where: { frames[$0].width != sides[$0] }) else { continue }
+            members.sort()
+            let original = members.map { frames[$0] }
+            let layout = direction(of: original)
+            let resized = members.map { layout.arrange([frames[$0]], in: area, uniformSide: sides[$0])[0] }
+            let overlaps = resized.indices.contains { i in
+                resized.prefix(i).contains(where: { $0.intersects(resized[i]) })
+            }
+            let arranged = isBar(original) || overlaps
+                ? layout.arrange(original, in: area, sides: members.map { sides[$0] })
+                : resized
+            for (index, rect) in zip(members, arranged) { result[index] = rect }
+        }
+        return result
+    }
+
     /// Keep the visual order on this display, which can differ between displays.
     /// Additional rows or columns are used when the bar reaches the screen limit.
-    func arrange(_ frames: [CGRect], in area: CGRect, uniformSide: CGFloat? = nil) -> [CGRect] {
+    func arrange(_ frames: [CGRect], in area: CGRect, uniformSide: CGFloat? = nil,
+                 sides: [CGFloat]? = nil) -> [CGRect] {
         guard !frames.isEmpty else { return [] }
         let oldBounds = frames.reduce(CGRect.null) { $0.union($1) }
         let horizontal = self == .horizontal
@@ -41,27 +73,43 @@ enum LauncherLayout: String, CaseIterable {
             if a.midY == b.midY { return a.midX < b.midX }
             return a.midY > b.midY
         }
-        let side = uniformSide ?? frames.map(\.width).max() ?? 48
-        let pitch = side + Self.gap
-        let capacity = max(1, Int(((horizontal ? area.width : area.height) + Self.gap) / pitch))
-        let count = min(capacity, frames.count)
-        let lines = (frames.count + capacity - 1) / capacity
-        let width = CGFloat(horizontal ? count : lines) * pitch - Self.gap
-        let height = CGFloat(horizontal ? lines : count) * pitch - Self.gap
+        // Pack by actual size along the bar. Only the perpendicular axis needs
+        // to accommodate the widest icon of a line.
+        let sizes = sides ?? frames.map { uniformSide ?? $0.width }
+        let limit = horizontal ? area.width : area.height
+        var lines: [(members: [Int], length: CGFloat, thickness: CGFloat)] = []
+        for i in order {
+            let size = sizes[i]
+            if let last = lines.indices.last, lines[last].length + Self.gap + size <= limit {
+                lines[last].members.append(i)
+                lines[last].length += Self.gap + size
+                lines[last].thickness = max(lines[last].thickness, size)
+            } else {
+                lines.append(([i], size, size))
+            }
+        }
+        let length = lines.map { $0.length }.max() ?? 0
+        let thickness = lines.reduce(0) { $0 + $1.thickness + Self.gap } - Self.gap
+        let width = horizontal ? length : thickness
+        let height = horizontal ? thickness : length
         // Anchor to the nearer edge so adjusting a slider doesn't push the bar away from it.
         let left = oldBounds.midX < area.midX ? oldBounds.minX : oldBounds.maxX - width
         let top = oldBounds.midY < area.midY ? oldBounds.minY + height : oldBounds.maxY
         let x = max(area.minX, min(left, area.maxX - width))
         let y = min(area.maxY, max(top, area.minY + height))
         var result = frames
-        for (offset, i) in order.enumerated() {
-            let column = horizontal ? offset % capacity : offset / capacity
-            let row = horizontal ? offset / capacity : offset % capacity
-            let size = uniformSide ?? frames[i].width
-            let inset = (side - size) / 2
-            result[i] = CGRect(x: (x + CGFloat(column) * pitch + inset).rounded(),
-                               y: (y - CGFloat(row) * pitch - size - inset).rounded(),
-                               width: size, height: size)
+        var across: CGFloat = 0
+        for line in lines {
+            var along: CGFloat = 0
+            for i in line.members {
+                let size = sizes[i]
+                let inset = across + (line.thickness - size) / 2
+                result[i] = CGRect(x: (x + (horizontal ? along : inset)).rounded(),
+                                   y: (y - (horizontal ? inset : along) - size).rounded(),
+                                   width: size, height: size)
+                along += size + Self.gap
+            }
+            across += line.thickness + Self.gap
         }
         return result
     }
@@ -76,15 +124,15 @@ extension LauncherConfiguration {
         reflow(screens: screens, newSize: nil)
     }
 
-    /// One slider controls all profiles. Layout and visual order stay local to
-    /// each display and each group. Free icons can still be dragged separately.
-    mutating func resizeAll(to size: LauncherSize, screens: [String: CGRect]) {
-        preferredSize = size
-        _ = reflow(screens: screens, newSize: size)
-        for index in launchers.indices { launchers[index].size = size }
+    mutating func resize(to size: LauncherSize, for id: UUID, scope: IconScope, screens: [String: CGRect]) {
+        if scope == .allIcons { preferredSize = size }
+        _ = reflow(screens: screens, newSize: size, selected: scope == .thisIcon ? id : nil)
+        for i in launchers.indices where scope == .allIcons || launchers[i].id == id {
+            launchers[i].size = size
+        }
     }
 
-    private mutating func reflow(screens: [String: CGRect], newSize: LauncherSize?) -> Bool {
+    private mutating func reflow(screens: [String: CGRect], newSize: LauncherSize?, selected: UUID? = nil) -> Bool {
         var changed = false
         for profile in profiles {
             let ids = launchers.indices.filter { launchers[$0].profileID == profile.id }
@@ -93,6 +141,7 @@ extension LauncherConfiguration {
                 for (group, indices) in groups {
                     let placed = indices.filter { launchers[$0].positions[key] != nil }
                     guard let first = placed.first else { continue }
+                    if let selected, !placed.contains(where: { launchers[$0].id == selected }) { continue }
                     let size = newSize ?? launchers[first].size
                     let frames = placed.map { index -> CGRect in
                         let record = launchers[index]
@@ -109,19 +158,15 @@ extension LauncherConfiguration {
                             abs($1 - $0 - (size.points + 4)) <= 1
                         }) else { continue }
                     }
+                    let sides = placed.map { index in
+                        selected == nil || launchers[index].id == selected
+                            ? size.panelSide : launchers[index].size.panelSide
+                    }
                     let result: [CGRect]
                     if isBar || group != nil {
-                        result = layout.arrange(frames, in: area, uniformSide: size.panelSide)
+                        result = layout.arrange(frames, in: area, sides: sides)
                     } else {
-                        let individual = frames.map { frame in
-                            layout.arrange([frame], in: area, uniformSide: size.panelSide)[0]
-                        }
-                        let overlaps = individual.indices.contains { i in
-                            individual.prefix(i).contains(where: { $0.intersects(individual[i]) })
-                        }
-                        result = overlaps
-                            ? layout.arrange(frames, in: area, uniformSide: size.panelSide)
-                            : individual
+                        result = LauncherLayout.resizeLoose(frames, sides: sides, in: area)
                     }
                     for (index, rect) in zip(placed, result) {
                         let position = SavedPosition(x: rect.minX, y: rect.minY)
