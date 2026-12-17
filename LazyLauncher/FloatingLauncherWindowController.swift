@@ -149,6 +149,7 @@ final class FloatingLauncherWindowController: NSWindowController {
 @MainActor
 private final class LauncherIconView: NSView, NSMenuItemValidation {
     private var applicationURL: URL?
+    private var isTrash: Bool { applicationURL == LauncherRecord.trashURL }
     private var displayName: String
     private var launcherSize: LauncherSize
     private var launcherOpacity: Double
@@ -338,25 +339,28 @@ private final class LauncherIconView: NSView, NSMenuItemValidation {
         }
     }
 
-    private func showWindows(_ choices: [LauncherWindowChoice]?) {
+    private func showWindows(_ choices: [LauncherWindowChoice]?, closing: Bool = false) {
         setHovered(false)
         setPressed(false)
         let menu = NSMenu(title: displayName)
-        menu.addItem(.sectionHeader(title: displayName))
-        if canCreateWindow {
+        menu.addItem(.sectionHeader(title: closing ? "Close Window · \(displayName)" : displayName))
+        if !closing && canCreateWindow {
             menu.addItem(newWindowItem())
             if isRunning || choices?.isEmpty != true { menu.addItem(.separator()) }
         }
         if let choices {
-            if choices.isEmpty && isRunning {
+            if closing && choices.allSatisfy({ $0.close == nil }) {
+                menu.addItem(.sectionHeader(title: "No windows available to close"))
+            } else if choices.isEmpty && isRunning {
                 menu.addItem(.sectionHeader(title: "No open windows"))
             }
             let titles = LauncherWindowChoice.labels(for: choices.map(\.title))
             for (choice, title) in zip(choices, titles) {
-                let row = item(title, #selector(focusWindow(_:)))
+                if closing && choice.close == nil { continue }
+                let row = item(title, closing ? #selector(closeWindow(_:)) : #selector(focusWindow(_:)))
                 row.representedObject = choice
-                row.image = NSImage(systemSymbolName: choice.minimized ? "minus.rectangle" : "macwindow",
-                                    accessibilityDescription: choice.minimized ? "Minimized" : "Window")
+                row.image = NSImage(systemSymbolName: closing ? "xmark.circle" : (choice.minimized ? "minus.rectangle" : "macwindow"),
+                                    accessibilityDescription: closing ? "Close window" : (choice.minimized ? "Minimized" : "Window"))
                 row.toolTip = choice.title
                 menu.addItem(row)
             }
@@ -370,6 +374,10 @@ private final class LauncherIconView: NSView, NSMenuItemValidation {
 
     @objc private func focusWindow(_ sender: NSMenuItem) {
         (sender.representedObject as? LauncherWindowChoice)?.focus()
+    }
+
+    @objc private func closeWindow(_ sender: NSMenuItem) {
+        (sender.representedObject as? LauncherWindowChoice)?.close?()
     }
 
     @objc private func enableAccessibility() {
@@ -412,7 +420,7 @@ private final class LauncherIconView: NSView, NSMenuItemValidation {
     }
 
     private var canCreateWindow: Bool {
-        guard let url = applicationURL, let id = Bundle(url: url)?.bundleIdentifier else { return false }
+        guard !isTrash, let url = applicationURL, let id = Bundle(url: url)?.bundleIdentifier else { return false }
         return LauncherWindows.canCreateWindow(for: id)
     }
 
@@ -420,23 +428,26 @@ private final class LauncherIconView: NSView, NSMenuItemValidation {
         item("New Window", #selector(openNewWindow), "plus.rectangle.on.rectangle")
     }
 
-    @objc private func showOpenWindows() {
+    @objc private func showOpenWindows() { requestWindows(closing: false) }
+    @objc private func chooseWindowToClose() { requestWindows(closing: true) }
+
+    private func requestWindows(closing: Bool) {
         guard let url = applicationURL, isRunning else { return }
         holdTask?.cancel()
         // Let the context menu close before presenting the picker at the icon.
         holdTask = Task { @MainActor [weak self] in
             guard !Task.isCancelled else { return }
-            await self?.presentWindowPicker(for: url, fallbackToSettings: false)
+            await self?.presentWindowPicker(for: url, fallbackToSettings: false, closing: closing)
         }
     }
 
-    private func presentWindowPicker(for url: URL, fallbackToSettings: Bool) async {
+    private func presentWindowPicker(for url: URL, fallbackToSettings: Bool, closing: Bool = false) async {
         let choices = await LauncherWindows.choices(for: url)
         guard !Task.isCancelled, applicationURL == url, window?.isVisible == true else { return }
         if choices?.isEmpty == true && !canCreateWindow && fallbackToSettings {
             showBesideIcon(createContextMenu())
         } else {
-            showWindows(choices)
+            showWindows(choices, closing: closing)
         }
     }
 
@@ -511,9 +522,12 @@ private final class LauncherIconView: NSView, NSMenuItemValidation {
             let windows = item("Show Windows", #selector(showOpenWindows), "rectangle.stack")
             windows.toolTip = "Hold right-click on the icon for quick access"
             menu.addItem(windows)
+            menu.addItem(item("Close Window…", #selector(chooseWindowToClose), "xmark.rectangle"))
         }
-        menu.addItem(item("Find in Finder", #selector(findInFinder), "folder"))
-        if canQuit() { menu.addItem(item("Quit \(displayName)", #selector(quitApplication), "power")) }
+        if !isTrash {
+            menu.addItem(item("Find in Finder", #selector(findInFinder), "folder"))
+            if canQuit() { menu.addItem(item("Quit \(displayName)", #selector(quitApplication), "power")) }
+        }
         menu.addItem(.separator())
 
         let appearance = NSMenuItem()
@@ -548,6 +562,9 @@ private final class LauncherIconView: NSView, NSMenuItemValidation {
         let settings = submenu("LazyLauncher", symbol: "gearshape", in: menu)
         settings.addItem(item("Show Manager", #selector(showManager), "rectangle.grid.2x2"))
         settings.addItem(item("New Launcher…", #selector(createNewLauncher), "plus"))
+        let trash = item("Include Trash", #selector(toggleTrash), "trash")
+        trash.state = LauncherManager.shared.includesTrash ? .on : .off
+        settings.addItem(trash)
         settings.addItem(.separator())
         let login = LoginItemController.shared
         login.refresh()
@@ -556,7 +573,7 @@ private final class LauncherIconView: NSView, NSMenuItemValidation {
         settings.addItem(start)
 
         menu.addItem(.separator())
-        menu.addItem(item("Change App…", #selector(reassignApplication), "arrow.triangle.2.circlepath"))
+        if !isTrash { menu.addItem(item("Change App…", #selector(reassignApplication), "arrow.triangle.2.circlepath")) }
         menu.addItem(item("Remove Widget", #selector(removeWidget), "trash"))
         return menu
     }
@@ -587,6 +604,10 @@ private final class LauncherIconView: NSView, NSMenuItemValidation {
         }
     }
     @objc private func showManager() { onShowManager() }
+    @objc private func toggleTrash() {
+        let manager = LauncherManager.shared
+        manager.setIncludesTrash(!manager.includesTrash)
+    }
     @objc private func selectProfile(_ sender: NSMenuItem) {
         guard
             let value = sender.representedObject as? String,

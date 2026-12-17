@@ -6,6 +6,36 @@ enum LauncherLayout: String, CaseIterable {
 
     static let gap: CGFloat = 1
 
+    /// Add a shortcut without moving existing icons. Try the end of the bar
+    /// first, then its start, then the nearest free row or column.
+    static func extraOrigin(beside frames: [CGRect], side: CGFloat, in area: CGRect) -> CGPoint? {
+        guard !frames.isEmpty else { return nil }
+        let horizontal = frames.count > 1 && direction(of: frames) == .horizontal
+        let ordered = frames.sorted { horizontal ? $0.midX < $1.midX : $0.midY > $1.midY }
+        guard let first = ordered.first, let last = ordered.last else { return nil }
+        let after = horizontal ? CGPoint(x: last.maxX + gap, y: last.midY - side / 2)
+                               : CGPoint(x: last.midX - side / 2, y: last.minY - gap - side)
+        let before = horizontal ? CGPoint(x: first.minX - gap - side, y: first.midY - side / 2)
+                                : CGPoint(x: first.midX - side / 2, y: first.maxY + gap)
+        func available(_ point: CGPoint) -> CGPoint? {
+            let origin = CGPoint(x: max(area.minX, min(point.x.rounded(), area.maxX - side)),
+                                 y: max(area.minY, min(point.y.rounded(), area.maxY - side)))
+            let frame = CGRect(origin: origin, size: CGSize(width: side, height: side))
+            return area.contains(frame) && !frames.contains(where: { $0.intersects(frame) }) ? origin : nil
+        }
+        if let result = available(after) ?? available(before) { return result }
+        let step = side + gap
+        for distance in 1...max(1, Int(max(area.width, area.height) / step)) {
+            for offset in [step * CGFloat(distance), -step * CGFloat(distance)] {
+                for point in [after, before] {
+                    if let origin = available(CGPoint(x: point.x + (horizontal ? 0 : offset),
+                                                      y: point.y + (horizontal ? offset : 0))) { return origin }
+                }
+            }
+        }
+        return nil
+    }
+
     /// A free row/column must stay together when shrinking, even when its
     /// individual hit targets would no longer overlap. Leave scattered icons alone.
     static func isBar(_ frames: [CGRect]) -> Bool {

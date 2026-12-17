@@ -1,10 +1,25 @@
 import AppKit
 
 enum LauncherArtwork {
+    static var trashIsFull: Bool { containsItems(at: LauncherRecord.trashURL) }
+
+    static func containsItems(at directory: URL) -> Bool {
+        var url = directory
+        url.removeCachedResourceValue(forKey: .directoryEntryCountKey)
+        guard let count = try? url.resourceValues(forKeys: [.directoryEntryCountKey]).directoryEntryCount,
+              count > 0 else { return false }
+        return count > 1 || !FileManager.default.fileExists(atPath: url.appendingPathComponent(".DS_Store").path)
+    }
+
+    static var trashImage: NSImage {
+        NSImage(named: trashIsFull ? NSImage.trashFullName : NSImage.trashEmptyName)
+            ?? NSWorkspace.shared.icon(forFile: LauncherRecord.trashURL.path)
+    }
+
     // Normalize once at load time. Bundle icons often include a transparent
     // border of about 10% per side, but the amount varies between apps.
     static func image(for url: URL) -> NSImage {
-        let original = NSWorkspace.shared.icon(forFile: url.path)
+        let original = url == LauncherRecord.trashURL ? trashImage : NSWorkspace.shared.icon(forFile: url.path)
         var rect = CGRect(x: 0, y: 0, width: 256, height: 256)
         guard let source = original.cgImage(forProposedRect: &rect, context: nil, hints: nil),
               let image = normalized(source) else { return original }

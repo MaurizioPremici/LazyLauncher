@@ -42,6 +42,7 @@ LazyLauncher complements the Dock without changing any macOS system component or
 - User-defined profiles with immediate switching from the widget menu or manager.
 - Context-menu access to the manager, application reassignment, quitting, and widget removal.
 - Start at Login and Find in Finder in the widget and menu bar menus.
+- An optional Trash shortcut for each profile, with empty and full artwork.
 - Automatic recovery when an application moves but retains its bundle identifier.
 - Reduce Motion support.
 - Local JSON configuration with migration from earlier FloatLaunch builds.
@@ -88,6 +89,10 @@ The first launch creates the local configuration at:
 ### Widget menu
 
 The top section opens or shows the linked app, reveals it in Finder, or requests a normal quit. The widget stays in place when you quit the app.
+
+**Close Window…** lets you select one window with an enabled close button. **Quit** requests a normal exit from the selected app. Both respect the app’s save prompts. Blender opens a graphical session even when a background render is registered with macOS. Its background workers are excluded from the window and quit commands.
+
+To add the system Trash to the current profile, right-click any widget and select **LazyLauncher → Include Trash**. You can also use the menu bar or the manager. Click the shortcut to open Trash in Finder. Turning the option off leaves your files untouched. The shortcut is off by default.
 
 Each menu opens with **All icons** selected. Changes to Size, Opacity, Hover effect and its controls apply to all icons in every profile. Choose **This icon** to adjust just the icon you clicked on all displays. Selecting a scope by itself leaves everything unchanged. Icons stay close together even when their sizes differ.
 

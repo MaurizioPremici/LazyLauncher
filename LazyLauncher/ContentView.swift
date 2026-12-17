@@ -52,6 +52,10 @@ struct ContentView: View {
                     .foregroundStyle(.secondary)
             }
             Spacer()
+            Toggle("Include Trash", isOn: Binding(
+                get: { manager.includesTrash },
+                set: { manager.setIncludesTrash($0) }
+            ))
             Button("Create Launcher…") { manager.createLauncherFromPicker() }
                 .keyboardShortcut(.defaultAction)
                 .accessibilityIdentifier("Create Launcher")
@@ -117,7 +121,7 @@ struct ContentView: View {
                                 if manager.isApplicationRunning(launcher) {
                                     Text("Running").foregroundStyle(.green)
                                 }
-                                if !FileManager.default.fileExists(atPath: launcher.applicationPath) {
+                                if !launcher.isTrash && !FileManager.default.fileExists(atPath: launcher.applicationPath) {
                                     Text("Application missing").foregroundStyle(.red)
                                 }
                             }
@@ -125,7 +129,9 @@ struct ContentView: View {
                             .foregroundStyle(.secondary)
                         }
                         Spacer()
-                        Button("Reassign…") { manager.reassignLauncher(id: launcher.id) }
+                        if !launcher.isTrash {
+                            Button("Reassign…") { manager.reassignLauncher(id: launcher.id) }
+                        }
                         Button("Remove", role: .destructive) {
                             manager.removeLauncher(id: launcher.id)
                         }
@@ -138,7 +144,9 @@ struct ContentView: View {
 
     private func launcherIcon(_ launcher: LauncherRecord) -> some View {
         let image: NSImage
-        if FileManager.default.fileExists(atPath: launcher.applicationPath) {
+        if launcher.isTrash {
+            image = LauncherArtwork.trashImage
+        } else if FileManager.default.fileExists(atPath: launcher.applicationPath) {
             image = NSWorkspace.shared.icon(forFile: launcher.applicationPath)
         } else {
             image = NSImage(

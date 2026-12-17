@@ -7,6 +7,13 @@ struct LauncherWindowChoice {
     let title: String
     let minimized: Bool
     let focus: @MainActor () -> Void
+    var close: (@MainActor () -> Void)?
+
+    init(title: String, minimized: Bool, focus: @escaping @MainActor () -> Void) {
+        self.title = title
+        self.minimized = minimized
+        self.focus = focus
+    }
 
     static func labels(for titles: [String]) -> [String] {
         let cleaned = titles.map { raw in
@@ -51,13 +58,10 @@ enum LauncherWindows {
         guard let identifier = Bundle(url: url)?.bundleIdentifier, canCreateWindow(for: identifier) else {
             return .unavailable
         }
-        guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: identifier)
-            .first(where: { !$0.isTerminated && $0.bundleURL?.standardizedFileURL == url.standardizedFileURL }) else {
+        guard !ApplicationWindowService.shared.isQuitting(url), let app = LauncherApplications.target(at: url) else {
             // A cold launch already opens a window. Never send a second request.
-            do {
-                _ = try await NSWorkspace.shared.openApplication(at: url, configuration: .init())
-                return .opened
-            } catch { return .unavailable }
+            ApplicationWindowService.shared.activate(url)
+            return .opened
         }
         return await newWindow(in: app)
     }
@@ -123,8 +127,7 @@ enum LauncherWindows {
     @MainActor
     static func choices(for url: URL) async -> [LauncherWindowChoice]? {
         guard let identifier = Bundle(url: url)?.bundleIdentifier else { return [] }
-        let apps = NSRunningApplication.runningApplications(withBundleIdentifier: identifier)
-            .filter { !$0.isTerminated }
+        let apps = LauncherApplications.running(at: url, identifier: identifier)
         guard !apps.isEmpty else { return [] }
         let pids = apps.map(\.processIdentifier)
         if AXIsProcessTrusted() {
@@ -155,7 +158,7 @@ enum LauncherWindows {
                   roles.contains(kind) else { return nil }
             let title = attribute(kAXTitleAttribute, on: window) as? String ?? ""
             let minimized = attribute(kAXMinimizedAttribute, on: window) as? Bool ?? false
-            return LauncherWindowChoice(title: title, minimized: minimized) {
+            var choice = LauncherWindowChoice(title: title, minimized: minimized) {
                 guard let app = NSRunningApplication(processIdentifier: pid), app.bundleIdentifier == bundle,
                       attribute(kAXRoleAttribute, on: window) != nil else { return }
                 if app.isHidden { app.unhide() }
@@ -167,7 +170,25 @@ enum LauncherWindows {
                 AXUIElementSetAttributeValue(window, kAXMainAttribute as CFString, kCFBooleanTrue)
                 AXUIElementPerformAction(window, kAXRaiseAction as CFString)
             }
+            if let button = closeButton(for: window), attribute(kAXEnabledAttribute, on: button) as? Bool == true {
+                choice.close = {
+                    guard let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated,
+                          app.bundleIdentifier == bundle, let button = closeButton(for: window),
+                          attribute(kAXEnabledAttribute, on: button) as? Bool == true else { NSSound.beep(); return }
+                    if app.isHidden { app.unhide() }
+                    NSApp.yieldActivation(to: app)
+                    app.activate(options: [])
+                    if AXUIElementPerformAction(button, kAXPressAction as CFString) != .success { NSSound.beep() }
+                }
+            }
+            return choice
         }
+    }
+
+    private static func closeButton(for window: AXUIElement) -> AXUIElement? {
+        guard let value = attribute(kAXCloseButtonAttribute, on: window),
+              CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
+        return (value as! AXUIElement)
     }
 
     private struct Entry: Decodable {
@@ -175,6 +196,7 @@ enum LauncherWindows {
         let id: UInt32
         let title: String
         let minimized: Bool
+        let closable: Bool
     }
 
     private static func helperChoices(pids: [pid_t], bundle: String, url: URL) -> [LauncherWindowChoice]? {
@@ -190,7 +212,9 @@ enum LauncherWindows {
               if kind=="AXStandardWindow" or kind=="AXDialog" or kind=="AXSystemDialog" then
                 local w=el:asHSWindow()
                 if w and w:id() then
-                  table.insert(result,{pid=pid,id=w:id(),title=w:title() or "",minimized=w:isMinimized()})
+                  local button=el:attributeValue("AXCloseButton")
+                  local closable=button and button:attributeValue("AXEnabled") or false
+                  table.insert(result,{pid=pid,id=w:id(),title=w:title() or "",minimized=w:isMinimized(),closable=closable})
                 end
               end
             end
@@ -201,9 +225,9 @@ enum LauncherWindows {
         guard let data = run(url, command), let entries = try? JSONDecoder().decode([Entry].self, from: data)
         else { return nil }
         return entries.filter { pids.contains($0.pid) }.map { entry in
-            LauncherWindowChoice(title: entry.title, minimized: entry.minimized) {
+            @MainActor func perform(close: Bool) {
                 guard NSRunningApplication(processIdentifier: entry.pid)?.bundleIdentifier == bundle else { return }
-                let focus = """
+                let operation = """
                 local app=hs.application.applicationForPID(\(entry.pid))
                 if not app then return end
                 for _,el in ipairs(hs.axuielement.applicationElement(app):attributeValue("AXWindows") or {}) do
@@ -212,12 +236,19 @@ enum LauncherWindows {
                     if app:isHidden() then app:unhide() end
                     if w:isMinimized() then w:unminimize() end
                     w:focus()
+                    if \(close ? "true" : "false") then
+                      local button=el:attributeValue("AXCloseButton")
+                      if button and button:attributeValue("AXEnabled") then button:performAction("AXPress") end
+                    end
                     return
                   end
                 end
                 """
-                DispatchQueue.global(qos: .userInitiated).async { _ = run(url, focus) }
+                DispatchQueue.global(qos: .userInitiated).async { _ = run(url, operation) }
             }
+            var choice = LauncherWindowChoice(title: entry.title, minimized: entry.minimized) { perform(close: false) }
+            if entry.closable { choice.close = { perform(close: true) } }
+            return choice
         }
     }
 

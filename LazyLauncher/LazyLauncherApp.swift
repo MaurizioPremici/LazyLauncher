@@ -131,6 +131,11 @@ struct StatusMenuView: View {
             manager.createLauncherFromPicker()
         }.onAppear { loginItem.refresh() }
 
+        Toggle("Include Trash", isOn: Binding(
+            get: { manager.includesTrash },
+            set: { manager.setIncludesTrash($0) }
+        ))
+
         Button("Show Manager") {
             ManagerWindowPresenter.shared.register {
                 openWindow(id: "manager")

@@ -4,6 +4,13 @@ All notable changes to LazyLauncher are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [0.5.2] - 2026-12-17
+
+- Add or remove the Trash shortcut per profile with Include Trash in the widget menu, menu bar or manager.
+- Select an individual window with Close Window… or use Quit for a normal application exit.
+- Keep background Blender workers separate from the desktop app when opening, showing or quitting.
+- Combine repeated launch requests and wait for a normal quit before reopening an app.
+
 ## [0.5.1] - 2026-12-17
 
 - Every widget menu opens with All icons selected. Choose This icon for individual changes.

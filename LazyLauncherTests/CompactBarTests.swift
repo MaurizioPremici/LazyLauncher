@@ -22,6 +22,63 @@ struct CompactBarTests {
         return config
     }
 
+    @Test
+    func includeTrashIsOptionalUniqueAndScopedToActiveProfile() throws {
+        var configuration = sample(grouped: true)
+        let before = configuration.launchers
+        let original = configuration.activeProfileID
+        #expect(configuration.trashLauncher == nil)
+        let added = configuration.addTrash()
+        let trash = try #require(added)
+        #expect(trash.applicationName == "Trash")
+        #expect(trash.applicationURL.lastPathComponent == ".Trash")
+        #expect(trash.groupID == before.first?.groupID)
+        #expect(trash.size == before.first?.size)
+        #expect(trash.bundleIdentifier == nil)
+        let duplicate = configuration.addTrash()
+        #expect(duplicate == nil)
+        #expect(configuration.launchers.filter { !$0.isTrash } == before)
+        _ = configuration.createProfile(named: "Personal")
+        #expect(configuration.trashLauncher == nil)
+        let second = configuration.addTrash()
+        let other = try #require(second)
+        #expect(other.id != trash.id && other.groupID == nil)
+        let data = try JSONEncoder().encode(configuration)
+        var restored = try JSONDecoder().decode(LauncherConfiguration.self, from: data)
+        restored.normalize()
+        #expect(restored.trashLauncher == other)
+        _ = restored.activateProfile(id: original)
+        #expect(restored.trashLauncher == trash)
+    }
+
+    @Test
+    func trashArtworkTracksItemsWithoutCountingFinderMetadata() throws {
+        let files = FileManager.default
+        let directory = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try files.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? files.removeItem(at: directory) }
+        #expect(!LauncherArtwork.containsItems(at: directory))
+        try Data().write(to: directory.appendingPathComponent(".DS_Store"))
+        #expect(!LauncherArtwork.containsItems(at: directory))
+        let sample = directory.appendingPathComponent("Sample")
+        try Data().write(to: sample)
+        #expect(LauncherArtwork.containsItems(at: directory))
+        try files.removeItem(at: sample)
+        #expect(!LauncherArtwork.containsItems(at: directory))
+    }
+
+    @Test
+    func addingTrashUsesTheFreeEndOfTheBarOnEitherAxis() throws {
+        let area = CGRect(x: -320, y: 0, width: 320, height: 320)
+        let left = CGRect(x: -250, y: 90, width: 60, height: 60)
+        let right = left.offsetBy(dx: 61, dy: 0)
+        let above = left.offsetBy(dx: 0, dy: 61)
+        #expect(LauncherLayout.extraOrigin(beside: [right, left], side: 60, in: area) == CGPoint(x: -128, y: 90))
+        #expect(LauncherLayout.extraOrigin(beside: [left, above], side: 60, in: area) == CGPoint(x: -250, y: 29))
+        let edge = [left, above].map { $0.offsetBy(dx: 0, dy: -90) }
+        #expect(LauncherLayout.extraOrigin(beside: edge, side: 60, in: area) == CGPoint(x: -250, y: 122))
+    }
+
     @Test(arguments: [true, false])
     func repeatedGrowthAndShrinkKeepsFourPointSpacing(grouped: Bool) throws {
         var config = sample(grouped: grouped)

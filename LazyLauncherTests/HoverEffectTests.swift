@@ -80,7 +80,7 @@ struct HoverEffectTests {
             for x in [screen.minX, screen.maxX - 64] {
                 for y in [screen.minY, screen.maxY - 64] {
                     let icon = CGRect(x: x, y: y, width: 64, height: 64)
-                    let size = CGSize(width: 410, height: 675)
+                    let size = CGSize(width: 410, height: 690)
                     let p = LauncherMenuPlacement.origin(for: size, icon: icon, screen: screen)
                     let frame = CGRect(x: p.x, y: p.y - size.height, width: size.width, height: size.height)
                     #expect(screen.contains(frame))

@@ -25,6 +25,9 @@ final class LauncherManager: ObservableObject {
     private var controllers: [UUID: [String: FloatingLauncherWindowController]] = [:]
     private var observers: [NSObjectProtocol] = []
     private var hasStarted = false
+    private var trashTimer: Timer?
+    private var trashWasFull = false
+    var includesTrash: Bool { configuration.trashLauncher != nil }
 
     private init(
         store: ConfigurationStore = ConfigurationStore(),
@@ -50,6 +53,8 @@ final class LauncherManager: ObservableObject {
     func start() {
         guard !hasStarted else { return }
         hasStarted = true
+        windowService.onStateChange = { [weak self] in self?.refreshRunningStates() }
+        windowService.onError = { [weak self] in self?.actionError = $0 }
         synchronizeWindows()
 
         let center = NotificationCenter.default
@@ -63,7 +68,8 @@ final class LauncherManager: ObservableObject {
 
         for name in [
             NSWorkspace.didLaunchApplicationNotification,
-            NSWorkspace.didTerminateApplicationNotification
+            NSWorkspace.didTerminateApplicationNotification,
+            NSWorkspace.didActivateApplicationNotification
         ] {
             observers.append(NSWorkspace.shared.notificationCenter.addObserver(
                 forName: name,
@@ -93,7 +99,39 @@ final class LauncherManager: ObservableObject {
         save()
     }
 
+    func setIncludesTrash(_ include: Bool) {
+        guard include != includesTrash else { return }
+        if include, let record = configuration.addTrash() {
+            createWindows(for: record)
+            persistControllerPositions(for: [record.id])
+            save()
+            monitorTrash()
+        } else if let record = configuration.trashLauncher {
+            removeLauncherImmediately(id: record.id)
+        }
+    }
+
+    private func monitorTrash() {
+        trashTimer?.invalidate()
+        trashTimer = nil
+        guard let id = configuration.trashLauncher?.id else { return }
+        trashWasFull = LauncherArtwork.trashIsFull
+        let timer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.configuration.trashLauncher?.id == id else { return }
+                let full = LauncherArtwork.trashIsFull
+                guard self.trashWasFull != full else { return }
+                self.trashWasFull = full
+                self.controllers[id]?.values.forEach { $0.updateApplication(LauncherRecord.trashURL, displayName: "Trash") }
+                self.objectWillChange.send()
+            }
+        }
+        timer.tolerance = 1
+        trashTimer = timer
+    }
+
     func reassignLauncher(id: UUID) {
+        guard configuration.trashLauncher?.id != id else { return }
         guard
             let url = ApplicationPicker.chooseApplication(),
             ApplicationSelectionValidator.accepts(url),
@@ -104,6 +142,7 @@ final class LauncherManager: ObservableObject {
         configuration.launchers[index].bundleIdentifier = Bundle(url: url)?.bundleIdentifier
         controllers[id]?.values.forEach {
             $0.updateApplication(url, displayName: configuration.launchers[index].applicationName)
+            $0.updateRunningState(isApplicationRunning(configuration.launchers[index]))
         }
         save()
     }
@@ -142,12 +181,20 @@ final class LauncherManager: ObservableObject {
             return
         }
         actionError = nil
+        if configuration.trashLauncher?.id == id {
+            if !NSWorkspace.shared.open(url) {
+                actionError = "Finder could not open the Trash."
+                NSSound.beep()
+            }
+            return
+        }
         windowService.activate(url)
     }
 
     func quitApplication(for launcherID: UUID) {
-        guard let index = launcherIndex(launcherID) else { return }
-        windowService.quit(bundleIdentifier: configuration.launchers[index].bundleIdentifier)
+        guard configuration.trashLauncher?.id != launcherID, let url = resolvedURL(for: launcherID) else { return }
+        actionError = nil
+        windowService.quit(url)
     }
 
     func requestAccessibilityPermission() {
@@ -161,9 +208,7 @@ final class LauncherManager: ObservableObject {
 
     func isApplicationRunning(_ launcher: LauncherRecord) -> Bool {
         guard let identifier = launcher.bundleIdentifier else { return false }
-        return !NSRunningApplication.runningApplications(
-            withBundleIdentifier: identifier
-        ).isEmpty
+        return !LauncherApplications.running(at: launcher.applicationURL, identifier: identifier).isEmpty
     }
 
     func setSize(_ size: LauncherSize, for id: UUID, scope: IconScope) {
@@ -273,10 +318,12 @@ final class LauncherManager: ObservableObject {
     }
 
     private func removeLauncherImmediately(id: UUID) {
+        let removedTrash = configuration.trashLauncher?.id == id
         let groupID = launcherIndex(id).flatMap { configuration.launchers[$0].groupID }
         controllers[id]?.values.forEach { $0.close() }
         controllers[id] = nil
         configuration.launchers.removeAll { $0.id == id }
+        if removedTrash { monitorTrash() }
 
         if let groupID {
             let remaining = groupMemberIDs(groupID)
@@ -332,6 +379,7 @@ final class LauncherManager: ObservableObject {
             }
             controllers[launcher.id] = launcherControllers
         }
+        monitorTrash()
     }
 
     private func createWindows(for launcher: LauncherRecord) {
@@ -385,7 +433,9 @@ final class LauncherManager: ObservableObject {
             onUngroup: { [weak self] in self?.ungroupLauncher(id: launcher.id) },
             canQuit: { [weak self] in
                 guard let self, let index = self.launcherIndex(launcher.id) else { return false }
-                return self.isApplicationRunning(self.configuration.launchers[index])
+                let record = self.configuration.launchers[index]
+                guard !record.isTrash, let app = LauncherApplications.target(at: record.applicationURL) else { return false }
+                return LauncherApplications.canQuit(app)
             },
             onQuit: { [weak self] in self?.quitApplication(for: launcher.id) },
             onRemove: { [weak self] in self?.removeLauncher(id: launcher.id) },
@@ -462,6 +512,10 @@ final class LauncherManager: ObservableObject {
         if let saved = launcher.positions[screenID] {
             return clamp(NSPoint(x: saved.x, y: saved.y), side: side, inside: frame)
         }
+        if launcher.isTrash {
+            let frames = launchers.filter { !$0.isTrash }.compactMap { controllers[$0.id]?[screenID]?.frame }
+            if let origin = LauncherLayout.extraOrigin(beside: frames, side: side, in: frame) { return origin }
+        }
         let index = launchers.firstIndex(where: { $0.id == launcher.id }) ?? 0
         let pitch = (launchers.map { $0.size.panelSide }.max() ?? side) + LauncherLayout.gap
         let rows = max(1, Int((frame.height - 24) / pitch))
@@ -488,6 +542,7 @@ final class LauncherManager: ObservableObject {
     private func resolvedURL(for launcherID: UUID) -> URL? {
         guard let index = launcherIndex(launcherID) else { return nil }
         let launcher = configuration.launchers[index]
+        if launcher.isTrash { return launcher.applicationURL }
         guard let url = resolver.resolve(
             path: launcher.applicationPath,
             bundleIdentifier: launcher.bundleIdentifier

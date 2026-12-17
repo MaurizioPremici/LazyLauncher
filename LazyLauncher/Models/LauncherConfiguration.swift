@@ -160,6 +160,11 @@ struct ProfileRecord: Codable, Identifiable, Equatable {
 
 struct LauncherRecord: Codable, Identifiable, Equatable {
     static let minimumOpacity = 0.25
+    // Store a portable marker, never the path of a particular user's Trash.
+    static let trashPath = "trash://"
+    static let trashURL = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent(".Trash", isDirectory: true)
+    var isTrash: Bool { applicationPath == Self.trashPath }
 
     let id: UUID
     var profileID: UUID
@@ -236,11 +241,11 @@ struct LauncherRecord: Codable, Identifiable, Equatable {
     }
 
     var applicationURL: URL {
-        URL(fileURLWithPath: applicationPath)
+        isTrash ? Self.trashURL : URL(fileURLWithPath: applicationPath)
     }
 
     var applicationName: String {
-        applicationURL.deletingPathExtension().lastPathComponent
+        isTrash ? "Trash" : applicationURL.deletingPathExtension().lastPathComponent
     }
 }
 
@@ -280,6 +285,23 @@ struct LauncherConfiguration: Codable, Equatable {
         profiles.first(where: { $0.id == activeProfileID })
             ?? profiles.first
             ?? ProfileRecord(name: "Default", isDefault: true)
+    }
+
+    var trashLauncher: LauncherRecord? {
+        launchers.first { $0.profileID == activeProfileID && $0.isTrash }
+    }
+
+    mutating func addTrash() -> LauncherRecord? {
+        guard trashLauncher == nil else { return nil }
+        let members = launchers.filter { $0.profileID == activeProfileID }
+        let first = members.first
+        let group = members.allSatisfy { $0.groupID == first?.groupID } ? first?.groupID : nil
+        let record = LauncherRecord(profileID: activeProfileID, applicationPath: LauncherRecord.trashPath,
+                                    size: preferredSize ?? first?.size ?? .small,
+                                    groupID: group, groupOrder: group == nil ? nil : members.count,
+                                    opacity: first?.opacity ?? 1, effectStyle: defaultEffect)
+        launchers.append(record)
+        return record
     }
 
     mutating func createProfile(named rawName: String) -> ProfileRecord? {
