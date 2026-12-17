@@ -3,6 +3,34 @@ import Testing
 @testable import LazyLauncher
 
 struct ApplicationWindowServiceTests {
+    private func window(_ pid: Int, visible: Bool = true, height: Int = 700) -> [String: Any] {
+        [kCGWindowOwnerPID as String: pid, kCGWindowLayer as String: 0,
+         kCGWindowBounds as String: ["Width": 1000, "Height": height],
+         kCGWindowIsOnscreen as String: visible, kCGWindowAlpha as String: 1.0]
+    }
+
+    @Test
+    func blenderActivationFollowsWindowOrderAndRemembersMinimizedSessions() {
+        let windows = BlenderWindows([window(42), window(3), window(3), window(1),
+                                      window(2, visible: false), window(4, height: 24)])
+        let registered: [pid_t] = [1, 2, 3, 4, 5]
+        #expect(windows.visible == [42, 3, 1])
+        #expect(windows.target(registered: registered, active: nil, recent: nil) == 3)
+        #expect(windows.target(registered: registered, active: nil, recent: 2) == 2)
+        #expect(windows.target(registered: registered, active: 3, recent: 3) == 1)
+        #expect(windows.target(registered: registered, active: nil, recent: 4) == 3)
+        #expect(windows.target(registered: [4, 5], active: nil, recent: 5) == nil)
+        #expect(windows.target(registered: [2], active: nil, recent: nil) == 2)
+    }
+
+    @Test
+    func blenderDoesNotTreatOffscreenPanelsAsVisibleOrCycleToARender() {
+        let windows = BlenderWindows([window(7, height: 24), window(7, visible: false), window(9)])
+        #expect(windows.visible == [9])
+        #expect(windows.target(registered: [7, 9], active: 9, recent: 7) == 9)
+        #expect(windows.target(registered: [6, 9], active: nil, recent: 7) == 9)
+    }
+
     @Test
     func chromePickerOpensOnlyWhenThereIsAChoice() {
         var first = LauncherWindowChoice(title: "One", minimized: false, focus: {})

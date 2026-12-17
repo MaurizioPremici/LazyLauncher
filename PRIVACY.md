@@ -28,6 +28,6 @@ Accessibility access lets LazyLauncher list, restore, raise, move, resize or clo
 
 When Notification Badges is enabled for the active profile, LazyLauncher uses Accessibility to match Dock items to your shortcuts and check their badge labels every five seconds. Badge values stay in memory. LazyLauncher does not read notification contents or the Notification Center database.
 
-To distinguish the Blender interface from background renders, LazyLauncher checks window ownership and layer numbers locally. The Chrome picker reads tab labels and the selected state from the browser’s accessibility controls. It does not inspect page content, record tab titles or send them over the network.
+To distinguish the Blender interface from background renders, LazyLauncher checks window ownership, dimensions, layer and visibility locally. It remembers the last active Blender process in memory. The Chrome picker reads tab labels and the selected state from the browser’s accessibility controls. It does not inspect page content, record tab titles or send them over the network.
 
 When Include Trash is enabled, LazyLauncher checks the local Trash directory’s item count and ignores Finder’s metadata file. It does not read file contents. Choosing Empty Trash… and confirming sends a local Automation request to Finder to permanently empty the system Trash. You can revoke this permission in **System Settings → Privacy & Security → Automation**.

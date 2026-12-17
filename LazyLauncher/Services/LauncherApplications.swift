@@ -1,5 +1,45 @@
 import AppKit
 
+/// Launch Services orders processes by registration. Core Graphics orders
+/// visible windows front to back. Preserve that order without reading titles.
+struct BlenderWindows {
+    let owners: Set<pid_t>
+    let visible: [pid_t]
+
+    init(_ windows: [[String: Any]]) {
+        var all = Set<pid_t>()
+        var seen = Set<pid_t>()
+        var frontToBack: [pid_t] = []
+        for window in windows {
+            guard window[kCGWindowLayer as String] as? Int == 0,
+                  let pid = (window[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value else { continue }
+            // Blender also creates thin auxiliary panels at layer zero.
+            if let bounds = window[kCGWindowBounds as String] as? [String: NSNumber],
+               let height = bounds["Height"], height.doubleValue < 32 { continue }
+            all.insert(pid)
+            if window[kCGWindowIsOnscreen as String] as? Bool == true,
+               (window[kCGWindowAlpha as String] as? NSNumber)?.doubleValue != 0,
+               seen.insert(pid).inserted {
+                frontToBack.append(pid)
+            }
+        }
+        self.owners = all
+        self.visible = frontToBack
+    }
+
+    func target(registered: [pid_t], active: pid_t?, recent: pid_t?) -> pid_t? {
+        let sessions = registered.filter(owners.contains)
+        let shown = visible.filter(sessions.contains)
+        // A second click while Blender is frontmost brings the next session forward.
+        if let active, shown.contains(active), let next = shown.last(where: { $0 != active }) {
+            return next
+        }
+        if let active, sessions.contains(active) { return active }
+        if let recent, sessions.contains(recent) { return recent }
+        return shown.first ?? sessions.first
+    }
+}
+
 /// Launch Services can register a command-line Blender render with the same
 /// bundle ID, URL and activation policy as the desktop app. Only the latter
 /// owns a normal window. Include minimized and off-Space windows.
@@ -9,13 +49,17 @@ enum LauncherApplications {
 
     static func running(at url: URL, identifier: String? = nil) -> [NSRunningApplication] {
         guard let id = identifier ?? Bundle(url: url)?.bundleIdentifier else { return [] }
-        let matches = NSRunningApplication.runningApplications(withBundleIdentifier: id).filter {
-            guard !$0.isTerminated, let bundle = $0.bundleURL else { return false }
-            return bundle.path == url.path || bundle.resolvingSymlinksInPath().path == url.resolvingSymlinksInPath().path
-        }
+        let matches = registered(at: url, identifier: id)
         guard id == blender, !matches.isEmpty else { return matches }
         let owners = windowOwners()
         return matches.filter { owners.contains($0.processIdentifier) }
+    }
+
+    static func registered(at url: URL, identifier: String) -> [NSRunningApplication] {
+        NSRunningApplication.runningApplications(withBundleIdentifier: identifier).filter {
+            guard !$0.isTerminated, let bundle = $0.bundleURL else { return false }
+            return bundle.path == url.path || bundle.resolvingSymlinksInPath().path == url.resolvingSymlinksInPath().path
+        }
     }
 
     static func target(at url: URL) -> NSRunningApplication? {
@@ -28,18 +72,17 @@ enum LauncherApplications {
             && app.bundleIdentifier != "com.apple.finder"
     }
 
-    static func windowOwners(onScreenOnly: Bool = false) -> Set<pid_t> {
-        var options: CGWindowListOption = [.excludeDesktopElements]
-        if onScreenOnly { options.insert(.optionOnScreenOnly) }
-        guard let windows = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]]
-        else { return [] }
-        return owners(in: windows)
+    static func windowSnapshot() -> BlenderWindows? {
+        guard let windows = CGWindowListCopyWindowInfo([.excludeDesktopElements], kCGNullWindowID)
+                as? [[String: Any]] else { return nil }
+        return BlenderWindows(windows)
+    }
+
+    static func windowOwners() -> Set<pid_t> {
+        windowSnapshot()?.owners ?? []
     }
 
     static func owners(in windows: [[String: Any]]) -> Set<pid_t> {
-        Set(windows.compactMap { window in
-            guard window[kCGWindowLayer as String] as? Int == 0 else { return nil }
-            return (window[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value
-        })
+        BlenderWindows(windows).owners
     }
 }

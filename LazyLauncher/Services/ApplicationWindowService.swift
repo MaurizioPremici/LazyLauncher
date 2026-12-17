@@ -18,11 +18,18 @@ final class ApplicationWindowService {
 
     private var didRequestPermissionThisLaunch = false
     private let openApplicationHandler: OpenApplication
+    private var lastBlender: NSRunningApplication?
     private var opening = Set<URL>()
     private var quitting: [URL: NSRunningApplication] = [:]
     private var reopen = Set<URL>()
     var onStateChange: (() -> Void)?
     var onError: ((String) -> Void)?
+    var onBlenderAccessNeeded: (() -> Void)?
+
+    func didActivate(_ application: NSRunningApplication) {
+        guard application.bundleIdentifier == LauncherApplications.blender else { return }
+        lastBlender = application
+    }
 
     init(
         openApplication: @escaping OpenApplication = { url, configuration, completion in
@@ -104,9 +111,23 @@ final class ApplicationWindowService {
     private func open(_ applicationURL: URL, retry: Bool) {
         let key = applicationURL.standardizedFileURL
         let blender = Bundle(url: applicationURL)?.bundleIdentifier == LauncherApplications.blender
-        if blender, let app = LauncherApplications.target(at: applicationURL) {
-            show(app, url: applicationURL)
-            return
+        if blender {
+            let registered = LauncherApplications.registered(at: applicationURL, identifier: LauncherApplications.blender)
+            if !registered.isEmpty {
+                guard let windows = LauncherApplications.windowSnapshot() else {
+                    opening.remove(key)
+                    report("Could not check the open Blender windows. Try again.")
+                    return
+                }
+                let recent = lastBlender.flatMap { $0.isTerminated ? nil : $0.processIdentifier }
+                if let pid = windows.target(registered: registered.map(\.processIdentifier),
+                                            active: registered.first(where: \.isActive)?.processIdentifier,
+                                            recent: recent),
+                   let app = registered.first(where: { $0.processIdentifier == pid }) {
+                    bringBlenderForward(app, url: key, visible: windows.visible.contains(pid))
+                    return
+                }
+            }
         }
         // Other apps need the normal reopen event when all windows are closed.
         let configuration = NSWorkspace.OpenConfiguration()
@@ -151,6 +172,65 @@ final class ApplicationWindowService {
     private func report(_ message: String) {
         onError?(message)
         NSSound.beep()
+    }
+
+    private func bringBlenderForward(_ app: NSRunningApplication, url: URL, visible: Bool) {
+        guard !app.isTerminated else { opening.remove(url); return }
+        let wasHidden = app.isHidden
+        if wasHidden { app.unhide() }
+        if !visible { restoreFirstWindow(of: app) }
+        let sent = activate(app)
+        // Activation can succeed with every window still minimized. Allow an
+        // unhide, a restore animation or a Space change to finish first.
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                self.opening.remove(url)
+                self.onStateChange?()
+            }
+            guard !visible || !sent else { return }
+            let delay = wasHidden || self.permissionState() == .granted ? 500 : 160
+            try? await Task.sleep(for: .milliseconds(delay))
+            let pid = app.processIdentifier
+            guard !app.isTerminated, self.quitting[url] == nil,
+                  let windows = LauncherApplications.windowSnapshot(), windows.owners.contains(pid),
+                  !windows.visible.contains(pid) || !sent else { return }
+
+            // A bundle-wide reopen can go to the wrong Blender instance.
+            // Only use it for the first registered process and check the reply.
+            let registered = LauncherApplications.registered(at: url, identifier: LauncherApplications.blender)
+            guard registered.first == app else {
+                self.blenderRestoreFailed()
+                return
+            }
+            let config = NSWorkspace.OpenConfiguration()
+            config.activates = true
+            config.createsNewApplicationInstance = false
+            config.allowsRunningApplicationSubstitution = false
+            config.promptsUserIfNeeded = false
+            let reopened: Bool = await withCheckedContinuation { continuation in
+                self.openApplicationHandler(url, config) { result, error in
+                    continuation.resume(returning: result?.processIdentifier == pid && error == nil)
+                }
+            }
+            guard !app.isTerminated, self.quitting[url] == nil else { return }
+            guard reopened else { self.blenderRestoreFailed(); return }
+            try? await Task.sleep(for: .milliseconds(650))
+            if !app.isTerminated, self.quitting[url] == nil,
+               let state = LauncherApplications.windowSnapshot(),
+               state.owners.contains(pid), !state.visible.contains(pid) {
+                self.blenderRestoreFailed()
+            }
+        }
+    }
+
+    private func blenderRestoreFailed() {
+        if permissionState() == .denied {
+            onError?("Enable Accessibility to restore this Blender window directly. Then click its icon again.")
+            onBlenderAccessNeeded?()
+        } else {
+            report("Blender didn’t restore its window. Use Show Windows to select it.")
+        }
     }
 
     private func show(_ app: NSRunningApplication, url applicationURL: URL) {
@@ -202,12 +282,13 @@ final class ApplicationWindowService {
         AXUIElementPerformAction(target, kAXRaiseAction as CFString)
     }
 
-    private func activate(_ application: NSRunningApplication) {
+    @discardableResult
+    private func activate(_ application: NSRunningApplication) -> Bool {
         if application.isHidden {
             application.unhide()
         }
         NSApp.yieldActivation(to: application)
-        application.activate(options: [.activateAllWindows])
+        return application.activate(options: [.activateAllWindows]) || application.isActive
     }
 
     private func focusedWindow(of applicationElement: AXUIElement) -> AXUIElement? {

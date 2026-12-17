@@ -99,6 +99,7 @@ final class FloatingLauncherWindowController: NSWindowController {
     func bind(manager: LauncherManager, id: UUID, image: NSImage?) {
         launcherView.manager = manager
         launcherView.recordID = id
+        updateRunningIndicator()
         if let image { updateCustomIcon(image) }
     }
 
@@ -135,6 +136,10 @@ final class FloatingLauncherWindowController: NSWindowController {
 
     func updateRunningState(_ isRunning: Bool) {
         launcherView.updateRunningState(isRunning)
+    }
+
+    func updateRunningIndicator() {
+        launcherView.updateRunningIndicator()
     }
 
     @discardableResult
@@ -276,9 +281,9 @@ private final class LauncherIconView: NSView, NSMenuItemValidation {
         setAccessibilityLabel(displayName)
         imageView.wantsLayer = true
         imageView.imageScaling = .scaleProportionallyUpOrDown
-        imageView.toolTip = displayName
         addSubview(imageView)
         runningIndicator.wantsLayer = true
+        runningIndicator.alphaValue = 0.8
         runningIndicator.layer?.backgroundColor = NSColor.systemGreen.cgColor
         runningIndicator.layer?.shadowColor = NSColor.black.cgColor
         runningIndicator.layer?.shadowOpacity = 0.35
@@ -322,6 +327,7 @@ private final class LauncherIconView: NSView, NSMenuItemValidation {
     }
 
     override func mouseDown(with event: NSEvent) {
+        LauncherNameLabel.shared.hide(for: self)
         manager?.barActivity()
         holdTask?.cancel()
         pointerInteraction.begin(at: NSEvent.mouseLocation)
@@ -451,6 +457,7 @@ private final class LauncherIconView: NSView, NSMenuItemValidation {
     }
 
     func cancelInteraction() {
+        LauncherNameLabel.shared.hide(for: self)
         holdTask?.cancel()
         holdTask = nil
         _ = pointerInteraction.end()
@@ -536,6 +543,7 @@ private final class LauncherIconView: NSView, NSMenuItemValidation {
 
     private func showBesideIcon(_ menu: NSMenu) {
         guard let window else { return }
+        LauncherNameLabel.shared.hide(for: self)
         manager?.trackingMenu(true)
         defer { manager?.trackingMenu(false) }
         let point = LauncherMenuPlacement.origin(for: menu.size, icon: window.frame, screen: screenFrame)
@@ -549,7 +557,7 @@ private final class LauncherIconView: NSView, NSMenuItemValidation {
         cancelInteraction()
         applicationURL = url
         self.displayName = displayName
-        imageView.toolTip = displayName
+        setAccessibilityLabel(displayName)
         updateIcon()
     }
 
@@ -576,7 +584,11 @@ private final class LauncherIconView: NSView, NSMenuItemValidation {
 
     func updateRunningState(_ running: Bool) {
         isRunning = running
-        runningIndicator.isHidden = !running
+        updateRunningIndicator()
+    }
+
+    func updateRunningIndicator() {
+        runningIndicator.isHidden = !isRunning || manager?.activeProfile.enabled(.runningIndicators) == false
     }
 
     private func createContextMenu() -> NSMenu {
@@ -758,6 +770,7 @@ private final class LauncherIconView: NSView, NSMenuItemValidation {
     }
 
     private func setHovered(_ hovered: Bool) {
+        if !hovered { LauncherNameLabel.shared.hide(for: self) }
         guard hovered != isHovered else { return }
         isHovered = hovered
         if hovered { selectCurrentEffect() }
@@ -768,6 +781,12 @@ private final class LauncherIconView: NSView, NSMenuItemValidation {
             return
         }
         applyInteractionAppearance()
+        if hovered, !isPressed, let window, NSEvent.pressedMouseButtons == 0 {
+            LauncherNameLabel.shared.show(displayName, for: self,
+                                          bar: manager?.barFrame(containing: window) ?? window.frame,
+                                          effects: hoverPreview?.effectBounds ?? window.frame,
+                                          screen: screenFrame)
+        }
     }
 
     private func setPressed(_ pressed: Bool) {

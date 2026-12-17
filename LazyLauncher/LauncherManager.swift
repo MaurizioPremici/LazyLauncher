@@ -69,6 +69,8 @@ final class LauncherManager: ObservableObject {
         }
         windowService.onStateChange = { [weak self] in self?.refreshRunningStates() }
         windowService.onError = { [weak self] in self?.actionError = $0 }
+        windowService.onBlenderAccessNeeded = { ManagerWindowPresenter.shared.show() }
+        if let app = NSWorkspace.shared.frontmostApplication { windowService.didActivate(app) }
         synchronizeWindows()
 
         let center = NotificationCenter.default
@@ -89,8 +91,13 @@ final class LauncherManager: ObservableObject {
                 forName: name,
                 object: nil,
                 queue: .main
-            ) { [weak self] _ in
-                Task { @MainActor [weak self] in self?.refreshRunningStates() }
+            ) { [weak self] notification in
+                let activated = notification.name == NSWorkspace.didActivateApplicationNotification
+                    ? notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication : nil
+                Task { @MainActor [weak self] in
+                    if let activated { self?.windowService.didActivate(activated) }
+                    self?.refreshRunningStates()
+                }
             })
         }
     }
@@ -640,7 +647,11 @@ extension LauncherManager {
     func setFeature(_ feature: BarFeature, enabled: Bool) {
         guard activeProfile.enabled(feature) != enabled else { return }
         configuration.setFeature(feature, enabled: enabled)
-        updateBarFeatures()
+        if feature == .runningIndicators {
+            for windows in controllers.values { windows.values.forEach { $0.updateRunningIndicator() } }
+        } else {
+            updateBarFeatures()
+        }
         save()
         if feature == .badges && enabled && !accessibilityGranted {
             requestAccessibilityPermission()
@@ -723,6 +734,16 @@ extension LauncherManager {
         }
         redrawBar()
         save()
+    }
+
+    func barFrame(containing window: NSWindow) -> CGRect {
+        guard let screen = window.screen else { return window.frame }
+        let key = screenIdentifier(screen)
+        let windows = launchers.compactMap { controllers[$0.id]?[key]?.window }
+        guard let index = windows.firstIndex(where: { $0 === window }),
+              let run = LauncherLayout.runs(windows.map(\.frame)).first(where: { $0.contains(index) })
+        else { return window.frame }
+        return run.reduce(CGRect.null) { $0.union(windows[$1].frame) }
     }
 
     private func redrawBar() {

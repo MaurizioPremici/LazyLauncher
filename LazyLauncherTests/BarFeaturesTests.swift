@@ -4,11 +4,11 @@ import Testing
 
 struct BarFeaturesTests {
     @Test
-    func disabledByDefaultAndScopedToActiveProfile() throws {
+    func optionalFeaturesAreScopedToActiveProfile() throws {
         var config = LauncherConfiguration.empty
         let first = config.activeProfileID
         #expect(config.desktopLauncher == nil)
-        for option in BarFeature.allCases {
+        for option in BarFeature.allCases where option != .runningIndicators {
             #expect(!config.activeProfile.enabled(option))
             config.setFeature(option, enabled: true)
         }
@@ -29,11 +29,33 @@ struct BarFeaturesTests {
         _ = decoded.activateProfile(id: first)
         #expect(decoded.desktopLauncher == shortcut)
         #expect(decoded.trashLauncher?.hasSeparator == true)
-        for feature in BarFeature.allCases {
+        for feature in BarFeature.allCases where feature != .runningIndicators {
             #expect(decoded.activeProfile.enabled(feature))
             decoded.setFeature(feature, enabled: false)
         }
         #expect(decoded.activeProfile.barFeatures == nil)
+    }
+
+    @Test
+    func runningIndicatorsDefaultOnAndRememberEachProfile() throws {
+        var config = LauncherConfiguration.empty
+        let first = config.activeProfileID
+        config.setFeature(.glass, enabled: true)
+        let before = config
+        #expect(config.activeProfile.enabled(.runningIndicators))
+        config.setFeature(.runningIndicators, enabled: false)
+        #expect(!config.activeProfile.enabled(.runningIndicators))
+        #expect(config.activeProfile.enabled(.glass))
+        _ = config.createProfile(named: "Personal")
+        #expect(config.activeProfile.enabled(.runningIndicators))
+        let data = try JSONEncoder().encode(config)
+        var restored = try JSONDecoder().decode(LauncherConfiguration.self, from: data)
+        restored.normalize()
+        #expect(restored.activeProfile.enabled(.runningIndicators))
+        _ = restored.activateProfile(id: first)
+        #expect(!restored.activeProfile.enabled(.runningIndicators))
+        restored.setFeature(.runningIndicators, enabled: true)
+        #expect(restored.activeProfile == before.activeProfile)
     }
 
     @Test
@@ -46,6 +68,7 @@ struct BarFeaturesTests {
         #expect(!text.contains("barFeatures") && !text.contains("separatorBefore"))
         let decoded = try JSONDecoder().decode(LauncherConfiguration.self, from: data)
         #expect(decoded == config && !decoded.launchers[0].hasSeparator)
+        #expect(decoded.activeProfile.enabled(.runningIndicators))
     }
 
     @Test(arguments: [LauncherLayout.horizontal, .vertical])

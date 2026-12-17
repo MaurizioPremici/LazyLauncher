@@ -4,6 +4,100 @@ import Testing
 @testable import LazyLauncher
 
 struct HoverEffectTests {
+    @Test
+    func nameStaysNearTheIconOnEitherSideOfTheBar() {
+        let screen = CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let size = CGSize(width: 74, height: 28)
+        for x: CGFloat in [210, 1150] {
+            let icon = CGRect(x: x, y: 400, width: 65, height: 65)
+            let bar = icon.insetBy(dx: 0, dy: -100)
+            let artwork = LauncherSize(points: 76).artworkFrame.offsetBy(dx: x, dy: icon.minY)
+            let center = CGPoint(x: artwork.midX, y: artwork.midY)
+            let glitch = LauncherLabelPlacement.shaderBounds(artwork: artwork, center: center,
+                                                            style: .glitch, intensity: 0.65)
+            let name = LauncherLabelPlacement.frame(size: size, icon: icon, bar: bar, effects: glitch, screen: screen)
+            let gap = x > screen.midX ? icon.minX - name.maxX : name.minX - icon.maxX
+            #expect((8...12).contains(gap))
+            #expect(!name.intersects(glitch))
+        }
+    }
+
+    @Test
+    func nameClearsTheArtworkWithoutReservingTheEntireAnimationCanvas() {
+        let screen = CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let icon = CGRect(x: 410, y: 140, width: 65, height: 65)
+        let artwork = LauncherSize(points: 76).artworkFrame.offsetBy(dx: icon.minX, dy: icon.minY)
+        let center = CGPoint(x: artwork.midX, y: artwork.midY)
+        let fire = LauncherLabelPlacement.shaderBounds(artwork: artwork, center: center, style: .fire, intensity: 1)
+        #expect((18...21).contains(fire.maxY - icon.maxY))
+        let zoom = CGRect(x: center.x - 53, y: center.y - 48, width: 106, height: 106)
+        for bounds in [fire, zoom, icon] {
+            let name = LauncherLabelPlacement.frame(size: CGSize(width: 74, height: 28), icon: icon,
+                bar: icon.insetBy(dx: -100, dy: 0), effects: bounds, screen: screen)
+            let gap = name.minY - bounds.maxY
+            #expect(bounds == icon ? gap == 8 : (4..<5).contains(gap))
+        }
+    }
+
+    @Test(arguments: [LauncherLayout.horizontal, .vertical])
+    func labelKeepsClearOfIconsAndEffectsAtBothDisplayEdges(_ orientation: LauncherLayout) {
+        for screen in [CGRect(x: -1920, y: -105, width: 1920, height: 1055),
+                       CGRect(x: 0, y: 0, width: 1366, height: 744)] {
+            for side: CGFloat in [22, 65, 100] {
+                for x in [screen.minX, screen.maxX - side] {
+                    for y in [screen.minY, screen.maxY - side] {
+                        let icon = CGRect(x: x, y: y, width: side, height: side)
+                        let bar = orientation == .vertical
+                            ? CGRect(x: x, y: screen.minY, width: side, height: screen.height)
+                            : CGRect(x: screen.minX, y: y, width: screen.width, height: side)
+                        let effect = icon.insetBy(dx: -side, dy: -side)
+                        let frame = LauncherLabelPlacement.frame(size: CGSize(width: 320, height: 29),
+                                                                icon: icon, bar: bar, effects: effect, screen: screen)
+                        #expect(frame.width == 320 && screen.contains(frame))
+                        #expect(!frame.intersects(bar) && !frame.intersects(effect))
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    func nameAllowsForParticleSpreadAndScreenEdgeShift() {
+        let screen = CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let icon = CGRect(x: 1340, y: 400, width: 100, height: 100)
+        let bar = icon.insetBy(dx: 0, dy: -100)
+        let center = CGPoint(x: 1349, y: 450)
+        for intensity in [0.1, 1.5] {
+            let bounds = LauncherLabelPlacement.shaderBounds(artwork: icon, center: center,
+                                                            style: .butterfly, intensity: intensity)
+            let name = LauncherLabelPlacement.frame(size: CGSize(width: 74, height: 28), icon: icon,
+                                                     bar: bar, effects: bounds, screen: screen)
+            let distance = center.x - icon.width / 2 - name.maxX
+            #expect(intensity < 1 ? distance <= 11 : (66...68).contains(distance))
+        }
+    }
+
+    @Test @MainActor
+    func hoverLabelKeepsItsOwnerAndNeverTakesClicks() throws {
+        let host = NSPanel(contentRect: CGRect(x: 240, y: 340, width: 64, height: 64),
+                           styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        let one = try #require(host.contentView)
+        let two = NSView(frame: one.bounds)
+        one.addSubview(two)
+        let screen = CGRect(x: 0, y: 0, width: 1280, height: 840)
+        let names = LauncherNameLabel.shared
+        defer { names.hide(for: one); names.hide(for: two) }
+        names.show("First", for: one, bar: host.frame, effects: host.frame, screen: screen)
+        names.show("Blender", for: two, bar: host.frame, effects: host.frame, screen: screen)
+        names.hide(for: one)
+        let panel = try #require(NSApp.windows.first { window in
+            window.contentView?.subviews.compactMap { ($0 as? NSTextField)?.stringValue }.contains("Blender") == true
+        })
+        #expect(panel.ignoresMouseEvents && !panel.isKeyWindow && panel.isVisible)
+        names.hide(for: two)
+        #expect(!panel.isVisible)
+    }
+
     @Test(arguments: [LauncherEffectStyle.splash, .fire])
     func motionFadesToRestAndCanResumeWithoutJumping(_ style: LauncherEffectStyle) {
         var motion = LauncherHoverMotion(style: style, at: 0)

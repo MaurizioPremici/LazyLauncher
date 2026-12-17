@@ -5,7 +5,7 @@ enum LauncherLayout: String, CaseIterable {
     case vertical = "Vertical"
 
     // The running indicator sits on the bottom edge of its own panel.
-    var gap: CGFloat { self == .vertical ? 3 : 1 }
+    var gap: CGFloat { self == .vertical ? 4 : 1 }
     private var crossGap: CGFloat { self == .vertical ? Self.horizontal.gap : Self.vertical.gap }
     static let dividerSpace: CGFloat = 12
 
@@ -142,7 +142,7 @@ enum LauncherLayout: String, CaseIterable {
         return packed.map { $0.offsetBy(dx: dx, dy: dy) }
     }
 
-    /// Repair tightly packed 0.6.0 columns and slightly staggered groups.
+    /// Upgrade one- and three-point columns and repair slightly staggered groups.
     /// Free icons and deliberately separate arrangements keep their locations.
     static func upgradedFrames(_ frames: [CGRect], in area: CGRect, grouped: Bool,
                                separators: Set<Int>) -> [CGRect] {
@@ -160,8 +160,8 @@ enum LauncherLayout: String, CaseIterable {
             let order = visualOrder(column)
             let breaks = Set(indices.indices.filter { separators.contains(indices[$0]) })
             guard zip(order, order.dropFirst()).allSatisfy({ upper, lower in
-                let oldGap: CGFloat = 1 + (breaks.contains(lower) ? dividerSpace : 0)
-                return abs(column[upper].minY - column[lower].maxY - oldGap) < 0.5
+                let gap = column[upper].minY - column[lower].maxY - (breaks.contains(lower) ? dividerSpace : 0)
+                return abs(gap - 1) < 0.5 || abs(gap - 3) < 0.5
             }) else { continue }
             let upgraded = vertical.arrange(column, in: area, separators: breaks)
             for (i, rect) in zip(indices, upgraded) { result[i] = rect }

@@ -88,6 +88,8 @@ The first launch creates the local configuration at:
 5. Right-click a widget to manage its application, appearance, group or profile. Pick **Show Windows** to switch between windows of a running app. Choose **New Window** to open a window in supported browsers, Finder or Terminal.
 6. Hold the right mouse button for about 0.45 seconds to reach the window picker directly. A long left click also opens the chooser when available. Dragging cancels the hold.
 
+Hover over an icon to see its application name, including when you use custom artwork or turn animations off. The name appears beside a vertical bar or above or below a horizontal bar. It leaves space for the hover effect and passes mouse clicks through.
+
 With Accessibility enabled and multiple windows or tabs in Google Chrome, a single click opens a picker. Tabs are grouped by window, with a checkmark next to the active tab. Select a row to bring that page forward. Windows without a visible tab strip appear as a single row. When there is only one page, a click brings Chrome forward directly.
 
 ### Widget menu
@@ -99,6 +101,8 @@ With two or more displays, right-click a running app and choose **Move to Displa
 Choose **LazyLauncher → Show Desktop** to reveal the desktop. Use the same command to return to your windows. **Include Show Desktop** adds a dedicated shortcut to the active profile. Both commands are also in the menu bar.
 
 **Close Window…** lets you select one window with an enabled close button. **Quit** requests a normal exit from the selected app. Both respect the app’s save prompts. Blender opens a graphical session even when a background render is registered with macOS. Its background workers are excluded from the window and quit commands.
+
+Click Blender to return to the last session you used. If Blender is already in front, another click switches to the next visible session. LazyLauncher checks whether a minimized window came back and can send a macOS reopen request to the default session. Enable **Accessibility** in the manager to restore a specific minimized window when multiple Blender instances are running.
 
 To add the system Trash to the current profile, right-click any widget and select **LazyLauncher → Include Trash**. You can also use the menu bar or the manager. Click the shortcut to open Trash in Finder. Turning the option off leaves your files untouched. The shortcut is off by default.
 
@@ -119,9 +123,10 @@ Use **Layout** to group icons or arrange them horizontally or vertically on this
 
 ### Customize
 
-Right-click a widget and open **Customize**. The first four switches apply to the active profile. They start off and are also available from **Customize** in the manager.
+Right-click a widget and open **Customize**. The switches under **This profile** apply to every icon in the active profile on all displays. They are also available from **Customize** in the manager.
 
 - **Glass Mode** puts a frosted background behind each row or column of icons. The background passes clicks through.
+- **Show Running Indicators** displays a green line under each open app by default. Turn it off to hide the lines while keeping the same icon positions and window controls.
 - **Notification Badges** mirrors available macOS Dock badges every five seconds. Counts over 99 appear as **99+**. A dot indicates a badge without a count.
 - **Auto Dim** fades the bar to 40% of its configured opacity after three seconds away. Move the pointer over an icon to restore the previous opacity.
 - **Lock Position** prevents accidental drags. Clicks and explicit layout commands still work.
@@ -132,7 +137,7 @@ Under **This icon**, choose **Custom Icon…** to import an SVG, PNG, JPEG or an
 
 Profiles maintain separate launcher collections for different activities. Switch profiles from the manager or directly from any widget's contextual menu.
 
-**Layout → Group Icons** aligns the ungrouped icons in a row or column on each display. It keeps the visual order, orientation and separators for that display. Vertical bars leave three points below the green running indicator. Drag any member to move the group. **Ungroup** makes the icons independently movable and keeps their current positions.
+**Layout → Group Icons** aligns the ungrouped icons in a row or column on each display. It keeps the visual order, orientation and separators for that display. Vertical bars leave four points below the green running indicator. Drag any member to move the group. **Ungroup** makes the icons independently movable and keeps their current positions.
 
 ## Privacy and permissions
 

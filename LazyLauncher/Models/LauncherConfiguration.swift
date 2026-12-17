@@ -147,10 +147,11 @@ enum LauncherEffectStyle: String, Codable, CaseIterable, Equatable {
 }
 
 enum BarFeature: String, CaseIterable, Codable {
-    case glass, badges, autoDim, lockPosition
+    case glass, runningIndicators, badges, autoDim, lockPosition
 
     var hint: String? {
         switch self {
+        case .runningIndicators: return "Green lines under open apps"
         case .badges: return "Mirror available Dock badges"
         case .autoDim: return "Fade to 40% after 3 seconds"
         case .glass, .lockPosition: return nil
@@ -160,6 +161,7 @@ enum BarFeature: String, CaseIterable, Codable {
     var title: String {
         switch self {
         case .glass: return "Glass Mode"
+        case .runningIndicators: return "Show Running Indicators"
         case .badges: return "Notification Badges"
         case .autoDim: return "Auto Dim"
         case .lockPosition: return "Lock Position"
@@ -169,6 +171,7 @@ enum BarFeature: String, CaseIterable, Codable {
     var symbol: String {
         switch self {
         case .glass: return "rectangle.on.rectangle"
+        case .runningIndicators: return "minus"
         case .badges: return "app.badge"
         case .autoDim: return "sun.min"
         case .lockPosition: return "lock"
@@ -181,8 +184,13 @@ struct ProfileRecord: Codable, Identifiable, Equatable {
     var name: String
     var isDefault: Bool
     var barFeatures: Set<BarFeature>?
+    // Keep this default-on preference separate from the opt-in features in older profiles.
+    var showsRunningIndicators: Bool?
 
-    func enabled(_ feature: BarFeature) -> Bool { barFeatures?.contains(feature) == true }
+    func enabled(_ feature: BarFeature) -> Bool {
+        if feature == .runningIndicators { return showsRunningIndicators ?? true }
+        return barFeatures?.contains(feature) == true
+    }
 
     init(id: UUID = UUID(), name: String, isDefault: Bool = false) {
         self.id = id
@@ -340,6 +348,10 @@ struct LauncherConfiguration: Codable, Equatable {
 
     mutating func setFeature(_ feature: BarFeature, enabled: Bool) {
         guard let index = profiles.firstIndex(where: { $0.id == activeProfileID }) else { return }
+        if feature == .runningIndicators {
+            profiles[index].showsRunningIndicators = enabled ? nil : false
+            return
+        }
         var features = profiles[index].barFeatures ?? []
         if enabled { features.insert(feature) } else { features.remove(feature) }
         profiles[index].barFeatures = features.isEmpty ? nil : features

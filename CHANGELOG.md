@@ -4,6 +4,25 @@ All notable changes to LazyLauncher are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [0.6.5] - 2026-12-17
+
+- Draw the green running indicators at 80% of each icon's opacity.
+- Soften hover labels with 75% text opacity and a more translucent background.
+
+## [0.6.4] - 2026-12-17
+
+- Add one point of clearance below the green running indicators on new and existing vertical bars.
+- Toggle **Show Running Indicators** in **Customize** for each profile. The lines are visible by default.
+
+## [0.6.3] - 2026-12-17
+
+- Place app names closer to the hovered icon in horizontal and vertical bars, with room for each animation.
+
+## [0.6.2] - 2026-12-17
+
+- Restore minimized Blender windows and return to the last active session. Click again to switch between visible Blender sessions.
+- Show the original application name on hover, including for custom icons. Keep the label separate from animations and click targets.
+
 ## [0.6.1] - 2026-12-17
 
 - Leave three points between the green running indicator and the next icon in vertical bars.

@@ -12,6 +12,7 @@ final class LauncherHoverPreview {
     private var fadeEnd: Task<Void, Never>?
     private var magnificationOrigin: CGPoint?
     private var fadeDuration: TimeInterval = 0
+    private(set) var effectBounds: CGRect?
     var hasExitAnimation: Bool { animatedArtwork?.motion != nil || magnificationOrigin != nil }
 
     init() {
@@ -61,6 +62,14 @@ final class LauncherHoverPreview {
         let above = usesShader ? side * 1.07 : radius
         let center = CGPoint(x: max(visible.minX + lateral, min(visible.maxX - lateral, frame.midX)),
                              y: max(visible.minY + below, min(visible.maxY - above, frame.midY + (style == .magnification ? 5 : 0))))
+        // Screen-edge padding includes transparent pixels. Anchor the label to the artwork instead.
+        if usesShader {
+            effectBounds = LauncherLabelPlacement.shaderBounds(artwork: frame, center: center,
+                                                               style: style, intensity: settings.intensity)
+        } else {
+            effectBounds = CGRect(x: center.x - radius, y: center.y - radius,
+                                  width: radius * 2, height: radius * 2).union(frame)
+        }
         let start = CGPoint(x: frame.midX - canvas.minX, y: frame.midY - canvas.minY)
         let end = CGPoint(x: center.x - canvas.minX, y: center.y - canvas.minY)
         magnificationOrigin = style == .magnification ? start : nil
@@ -160,6 +169,7 @@ final class LauncherHoverPreview {
     }
 
     func hide() {
+        effectBounds = nil
         fadeEnd?.cancel()
         fadeEnd = nil
         magnificationOrigin = nil

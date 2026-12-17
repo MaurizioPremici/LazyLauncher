@@ -47,8 +47,8 @@ struct CompactBarTests {
         #expect(LauncherLayout.visualOrder(aligned) == [1, 0, 2])
         #expect(Set(aligned.map(\.midX)).count == 1)
         #expect(aligned.map(\.size) == column.map(\.size))
-        #expect(aligned[1].minY - aligned[0].maxY == 15)
-        #expect(aligned[0].minY - aligned[2].maxY == 3)
+        #expect(aligned[1].minY - aligned[0].maxY == 16)
+        #expect(aligned[0].minY - aligned[2].maxY == 4)
         #expect(aligned.allSatisfy(area.contains))
         #expect(LauncherLayout.alignedGroup(aligned, in: area, separators: [0]) == aligned)
     }
@@ -72,11 +72,23 @@ struct CompactBarTests {
         let before = config.launchers
         let changed = config.compactLegacyBars(screens: displays)
         #expect(changed)
-        #expect(config.launchers.map { $0.positions["a"]?.y } == [124, 44, 84, 410])
+        #expect(config.launchers.map { $0.positions["a"]?.y } == [126, 44, 85, 410])
         #expect(config.launchers.map { $0.positions["b"] } == before.map { $0.positions["b"] })
         #expect(config.launchers.last == before.last)
         let again = config.compactLegacyBars(screens: displays)
         #expect(!again)
+    }
+
+    @Test
+    func existingThreePointColumnsGainOnePointOnlyOnce() {
+        let screen = displays["a"]!
+        let frames = [626, 569, 500, 443].map { CGRect(x: 1760, y: $0, width: 54, height: 54) }
+        let upgraded = LauncherLayout.upgradedFrames(frames, in: screen, grouped: true, separators: [2])
+        #expect(upgraded.map(\.minY) == [626, 568, 498, 440])
+        #expect(upgraded.map(\.minX) == frames.map(\.minX))
+        #expect(LauncherLayout.upgradedFrames(upgraded, in: screen, grouped: true, separators: [2]) == upgraded)
+        let custom = [400, 340, 280].map { CGRect(x: 120, y: $0, width: 54, height: 54) }
+        #expect(LauncherLayout.upgradedFrames(custom, in: screen, grouped: true, separators: []) == custom)
     }
 
     @Test
@@ -88,7 +100,7 @@ struct CompactBarTests {
             let area = CGRect(x: 0, y: 0, width: 1400, height: 900)
             let column = LauncherLayout.vertical.arrange(pair, in: area)
             let nextTop = column[1].minY + size.artworkFrame.maxY
-            #expect(column[0].minY - nextTop == 3)
+            #expect(column[0].minY - nextTop == 4)
             let row = LauncherLayout.horizontal.arrange(pair, in: area)
             #expect(row[1].minX - row[0].maxX == 1)
         }
@@ -146,9 +158,9 @@ struct CompactBarTests {
         let right = left.offsetBy(dx: 61, dy: 0)
         let above = left.offsetBy(dx: 0, dy: 61)
         #expect(LauncherLayout.extraOrigin(beside: [right, left], side: 60, in: area) == CGPoint(x: -128, y: 90))
-        #expect(LauncherLayout.extraOrigin(beside: [left, above], side: 60, in: area) == CGPoint(x: -250, y: 27))
+        #expect(LauncherLayout.extraOrigin(beside: [left, above], side: 60, in: area) == CGPoint(x: -250, y: 26))
         let edge = [left, above].map { $0.offsetBy(dx: 0, dy: -90) }
-        #expect(LauncherLayout.extraOrigin(beside: edge, side: 60, in: area) == CGPoint(x: -250, y: 124))
+        #expect(LauncherLayout.extraOrigin(beside: edge, side: 60, in: area) == CGPoint(x: -250, y: 125))
     }
 
     @Test(arguments: [true, false])
@@ -170,7 +182,7 @@ struct CompactBarTests {
                 let left = try #require(previous["b"])
                 let right = try #require(current["b"])
                 #expect(above.x == below.x && right.y == left.y)
-                #expect(above.y - below.y - size.artworkSide == 6)
+                #expect(above.y - below.y - size.artworkSide == 7)
                 #expect(right.x - left.x - size.artworkSide == 4)
                 #expect(above.y - below.y >= size.panelSide)
             }
