@@ -11,6 +11,8 @@ final class FloatingLauncherWindowController: NSWindowController {
         size: LauncherSize,
         opacity: Double,
         effectStyle: LauncherEffectStyle,
+        settingsForEffect: @escaping @MainActor (LauncherEffectStyle) -> HoverSettings,
+        onAdjustment: @escaping @MainActor (EffectParameter, Double, IconScope) -> Void,
         isRunning: Bool,
         screenFrame: NSRect,
         origin: NSPoint,
@@ -42,6 +44,8 @@ final class FloatingLauncherWindowController: NSWindowController {
             launcherSize: size,
             launcherOpacity: opacity,
             effectStyle: effectStyle,
+            settingsForEffect: settingsForEffect,
+            onAdjustment: onAdjustment,
             isRunning: isRunning,
             screenFrame: screenFrame,
             profiles: profiles,
@@ -149,6 +153,10 @@ private final class LauncherIconView: NSView, NSMenuItemValidation {
     private var launcherSize: LauncherSize
     private var launcherOpacity: Double
     private var effectStyle: LauncherEffectStyle
+    private var currentEffect: LauncherEffectStyle = .off
+    private var lastRandomEffect: LauncherEffectStyle?
+    private let settingsForEffect: @MainActor (LauncherEffectStyle) -> HoverSettings
+    private let onAdjustment: @MainActor (EffectParameter, Double, IconScope) -> Void
     private var isRunning: Bool
     private var screenFrame: NSRect
     private let imageView: NSImageView
@@ -175,6 +183,7 @@ private final class LauncherIconView: NSView, NSMenuItemValidation {
     private let onDragEnded: @MainActor () -> Void
 
     private var pointerInteraction = LauncherPointerInteraction()
+    private var rightInteraction = LauncherPointerInteraction()
     private var holdTask: Task<Void, Never>?
     private var hoverPreview: LauncherHoverPreview?
     private var rotationEnd: Task<Void, Never>?
@@ -189,6 +198,8 @@ private final class LauncherIconView: NSView, NSMenuItemValidation {
         launcherSize: LauncherSize,
         launcherOpacity: Double,
         effectStyle: LauncherEffectStyle,
+        settingsForEffect: @escaping @MainActor (LauncherEffectStyle) -> HoverSettings,
+        onAdjustment: @escaping @MainActor (EffectParameter, Double, IconScope) -> Void,
         isRunning: Bool,
         screenFrame: NSRect,
         profiles: @escaping @MainActor () -> [ProfileRecord],
@@ -216,6 +227,8 @@ private final class LauncherIconView: NSView, NSMenuItemValidation {
         self.launcherSize = launcherSize
         self.launcherOpacity = launcherOpacity
         self.effectStyle = effectStyle
+        self.settingsForEffect = settingsForEffect
+        self.onAdjustment = onAdjustment
         self.isRunning = isRunning
         self.screenFrame = screenFrame
         self.profiles = profiles
@@ -296,7 +309,7 @@ private final class LauncherIconView: NSView, NSMenuItemValidation {
             let choices = await LauncherWindows.choices(for: url)
             guard !Task.isCancelled, let self, self.applicationURL == url,
                   self.window?.isVisible == true, NSEvent.pressedMouseButtons & 1 == 1,
-                  choices == nil || (choices?.count ?? 0) > 1,
+                  self.canCreateWindow || choices == nil || (choices?.count ?? 0) > 1,
                   self.pointerInteraction.showMenu() else { return }
             self.showWindows(choices)
         }
@@ -330,7 +343,14 @@ private final class LauncherIconView: NSView, NSMenuItemValidation {
         setPressed(false)
         let menu = NSMenu(title: displayName)
         menu.addItem(.sectionHeader(title: displayName))
+        if canCreateWindow {
+            menu.addItem(newWindowItem())
+            if isRunning || choices?.isEmpty != true { menu.addItem(.separator()) }
+        }
         if let choices {
+            if choices.isEmpty && isRunning {
+                menu.addItem(.sectionHeader(title: "No open windows"))
+            }
             let titles = LauncherWindowChoice.labels(for: choices.map(\.title))
             for (choice, title) in zip(choices, titles) {
                 let row = item(title, #selector(focusWindow(_:)))
@@ -361,6 +381,7 @@ private final class LauncherIconView: NSView, NSMenuItemValidation {
         holdTask?.cancel()
         holdTask = nil
         _ = pointerInteraction.end()
+        _ = rightInteraction.end()
         isHovered = false
         isPressed = false
         hidePreview()
@@ -368,12 +389,81 @@ private final class LauncherIconView: NSView, NSMenuItemValidation {
 
     override func rightMouseDown(with event: NSEvent) {
         cancelInteraction()
+        rightInteraction.begin(at: NSEvent.mouseLocation)
+        guard let url = applicationURL, isRunning || canCreateWindow else { return }
+        holdTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(LauncherPointerInteraction.holdDuration))
+            guard !Task.isCancelled, let self, self.rightInteraction.showMenu() else { return }
+            // Claim the hold before the async AX lookup. Releasing during the
+            // lookup must not open the settings on top of the window picker.
+            await self.presentWindowPicker(for: url, fallbackToSettings: true)
+            _ = self.rightInteraction.end()
+        }
+    }
+
+    override func rightMouseDragged(with event: NSEvent) {
+        if rightInteraction.move(to: NSEvent.mouseLocation) != nil { holdTask?.cancel() }
+    }
+
+    override func rightMouseUp(with event: NSEvent) {
+        guard rightInteraction.end() == .activate else { return }
+        holdTask?.cancel()
         showBesideIcon(createContextMenu())
+    }
+
+    private var canCreateWindow: Bool {
+        guard let url = applicationURL, let id = Bundle(url: url)?.bundleIdentifier else { return false }
+        return LauncherWindows.canCreateWindow(for: id)
+    }
+
+    private func newWindowItem() -> NSMenuItem {
+        item("New Window", #selector(openNewWindow), "plus.rectangle.on.rectangle")
+    }
+
+    @objc private func showOpenWindows() {
+        guard let url = applicationURL, isRunning else { return }
+        holdTask?.cancel()
+        // Let the context menu close before presenting the picker at the icon.
+        holdTask = Task { @MainActor [weak self] in
+            guard !Task.isCancelled else { return }
+            await self?.presentWindowPicker(for: url, fallbackToSettings: false)
+        }
+    }
+
+    private func presentWindowPicker(for url: URL, fallbackToSettings: Bool) async {
+        let choices = await LauncherWindows.choices(for: url)
+        guard !Task.isCancelled, applicationURL == url, window?.isVisible == true else { return }
+        if choices?.isEmpty == true && !canCreateWindow && fallbackToSettings {
+            showBesideIcon(createContextMenu())
+        } else {
+            showWindows(choices)
+        }
+    }
+
+    @objc private func openNewWindow() {
+        guard let url = applicationURL else { return }
+        Task { @MainActor in
+            let result = await LauncherWindows.newWindow(for: url)
+            switch result {
+            case .opened: return
+            case .needsPermission:
+                LauncherManager.shared.requestAccessibilityPermission()
+                LauncherManager.shared.openAccessibilitySettings()
+            case .unavailable:
+                let alert = NSAlert()
+                alert.messageText = "New Window unavailable"
+                alert.informativeText = "Check that New Window is available in the app’s File menu."
+                alert.runModal()
+            }
+        }
     }
 
     private func showBesideIcon(_ menu: NSMenu) {
         guard let window else { return }
         let point = LauncherMenuPlacement.origin(for: menu.size, icon: window.frame, screen: screenFrame)
+        let panel = menu.items.compactMap { $0.view as? AppearanceControl }.first
+        panel?.beginTracking()
+        defer { panel?.endTracking() }
         menu.popUp(positioning: nil, at: point, in: nil)
     }
 
@@ -401,6 +491,7 @@ private final class LauncherIconView: NSView, NSMenuItemValidation {
 
     func updateEffectStyle(_ style: LauncherEffectStyle) {
         effectStyle = style
+        if isHovered { selectCurrentEffect() }
         applyInteractionAppearance()
     }
 
@@ -414,22 +505,24 @@ private final class LauncherIconView: NSView, NSMenuItemValidation {
         let open = item(isRunning ? "Show \(displayName)" : "Open \(displayName)", #selector(openApplication))
         open.image = imageView.image?.copy() as? NSImage
         open.image?.size = NSSize(width: 24, height: 24)
-        if isRunning { open.subtitle = "Hold the icon to choose a window" }
         menu.addItem(open)
+        if canCreateWindow { menu.addItem(newWindowItem()) }
+        if isRunning && applicationURL != nil {
+            let windows = item("Show Windows", #selector(showOpenWindows), "rectangle.stack")
+            windows.toolTip = "Hold right-click on the icon for quick access"
+            menu.addItem(windows)
+        }
         menu.addItem(item("Find in Finder", #selector(findInFinder), "folder"))
         if canQuit() { menu.addItem(item("Quit \(displayName)", #selector(quitApplication), "power")) }
         menu.addItem(.separator())
 
         let appearance = NSMenuItem()
         appearance.view = AppearanceControl(size: launcherSize, opacity: launcherOpacity, effect: effectStyle,
+                                            settings: settingsForEffect(effectStyle), image: imageView.image,
+                                            onAdjustment: onAdjustment,
                                             onSize: onSizeChange, onOpacity: onOpacityChange,
                                             onEffect: onEffectStyleChange)
         menu.addItem(appearance)
-        if effectStyle == .rotation {
-            let speed = NSMenuItem()
-            speed.view = makeSpeedControl()
-            menu.addItem(speed)
-        }
         menu.addItem(.separator())
 
         if isGrouped() || canGroup() {
@@ -485,38 +578,6 @@ private final class LauncherIconView: NSView, NSMenuItemValidation {
             menuItem.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
         }
         return menuItem
-    }
-
-    private weak var speedValueLabel: NSTextField?
-
-    private func makeSpeedControl() -> NSView {
-        let view = NSView(frame: NSRect(x: 0, y: 0, width: AppearanceControl.width, height: 38))
-        let label = NSTextField(labelWithString: "Rotation speed")
-        label.frame = NSRect(x: 14, y: 14, width: 110, height: 18)
-        let limits = LauncherConfiguration.speedLimits
-        let speed = LauncherManager.shared.configuration.rotationMultiplier
-        let slider = NSSlider(value: speed, minValue: limits.lowerBound, maxValue: limits.upperBound,
-                              target: self, action: #selector(speedChanged(_:)))
-        slider.setAccessibilityLabel("Rotation speed for all icons")
-        slider.toolTip = "Rotation speed for all icons"
-        slider.frame = NSRect(x: 126, y: 11, width: 128, height: 24)
-        slider.isContinuous = true
-        let amount = NSTextField(labelWithString: String(format: "%.1f×", speed))
-        amount.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
-        amount.textColor = .secondaryLabelColor
-        amount.alignment = .right
-        amount.frame = NSRect(x: 256, y: 14, width: 54, height: 18)
-        speedValueLabel = amount
-        view.addSubview(label)
-        view.addSubview(slider)
-        view.addSubview(amount)
-        return view
-    }
-
-    @objc private func speedChanged(_ sender: NSSlider) {
-        let speed = (sender.doubleValue * 10).rounded() / 10
-        speedValueLabel?.stringValue = String(format: "%.1f×", speed)
-        LauncherManager.shared.setRotationSpeed(speed)
     }
 
     @objc private func createNewLauncher() {
@@ -579,9 +640,15 @@ private final class LauncherIconView: NSView, NSMenuItemValidation {
         }
     }
 
+    private func selectCurrentEffect() {
+        currentEffect = effectStyle.resolve(excluding: lastRandomEffect)
+        if effectStyle == .random { lastRandomEffect = currentEffect }
+    }
+
     private func setHovered(_ hovered: Bool) {
         guard hovered != isHovered else { return }
         isHovered = hovered
+        if hovered { selectCurrentEffect() }
         // Even a quick sweep across the icon should complete one turn.
         if !hovered && rotationEnd != nil { return }
         if !hovered, let preview = hoverPreview, preview.hasExitAnimation {
@@ -594,7 +661,7 @@ private final class LauncherIconView: NSView, NSMenuItemValidation {
     private func setPressed(_ pressed: Bool) {
         guard pressed != isPressed else { return }
         isPressed = pressed
-        if !pressed && effectStyle == .rotation { hidePreview(); return }
+        if !pressed && currentEffect == .rotation { hidePreview(); return }
         applyInteractionAppearance()
     }
 
@@ -616,15 +683,16 @@ private final class LauncherIconView: NSView, NSMenuItemValidation {
         }
         let preview = hoverPreview ?? LauncherHoverPreview()
         hoverPreview = preview
-        let duration = LauncherManager.shared.configuration.rotationDuration
+        let settings = settingsForEffect(effectStyle)
         rotationEnd?.cancel()
         rotationEnd = nil
         let artwork = window.convertToScreen(imageView.convert(imageView.bounds, to: nil))
-        preview.show(image: image, frame: artwork, visible: screenFrame, style: effectStyle,
+        preview.show(image: image, frame: artwork, visible: screenFrame, style: currentEffect,
                      opacity: window.alphaValue * (applicationURL == nil ? 0.75 : 1), parent: window,
-                     rotationDuration: duration)
+                     settings: settings)
         imageView.isHidden = true
-        if effectStyle == .rotation {
+        if currentEffect == .rotation {
+            let duration = 0.65 / settings.speed + settings.fadeOut
             rotationEnd = Task { @MainActor [weak self] in
                 try? await Task.sleep(for: .seconds(duration))
                 guard !Task.isCancelled else { return }

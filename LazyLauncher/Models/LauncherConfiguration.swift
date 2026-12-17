@@ -2,6 +2,48 @@ import Foundation
 
 enum IconScope { case thisIcon, allIcons }
 
+enum EffectParameter: CaseIterable {
+    case speed, intensity, fadeOut
+
+    var limits: ClosedRange<Double> {
+        switch self {
+        case .speed: return 0.5...3
+        case .intensity: return 0.1...1.5
+        case .fadeOut: return 0...1.5
+        }
+    }
+
+    func clamp(_ value: Double) -> Double { min(limits.upperBound, max(limits.lowerBound, value)) }
+}
+
+/// Missing values inherit the defaults, including the old rotation-only speed.
+struct EffectSettings: Codable, Equatable {
+    var speed: Double?
+    var intensity: Double?
+    var fadeOut: Double?
+
+    mutating func set(_ parameter: EffectParameter, to value: Double) {
+        let clamped = parameter.clamp(value)
+        switch parameter {
+        case .speed: speed = clamped
+        case .intensity: intensity = clamped
+        case .fadeOut: fadeOut = clamped
+        }
+    }
+
+    func resolved(for style: LauncherEffectStyle, legacySpeed: Double = 1) -> HoverSettings {
+        HoverSettings(speed: EffectParameter.speed.clamp(speed ?? (style == .rotation ? legacySpeed : 1)),
+                      intensity: EffectParameter.intensity.clamp(intensity ?? 1),
+                      fadeOut: EffectParameter.fadeOut.clamp(fadeOut ?? (style == .magnification ? 0.30 : 0.42)))
+    }
+}
+
+struct HoverSettings: Equatable {
+    var speed = 1.0
+    var intensity = 1.0
+    var fadeOut = 0.42
+}
+
 struct SavedPosition: Codable, Equatable {
     var x: Double
     var y: Double
@@ -11,21 +53,52 @@ enum LauncherEffectStyle: String, Codable, CaseIterable, Equatable {
     case off
     case rotation
     case magnification
+    case magnetic
+    case bounce
+    case random
     case splash
     case fire
+    case electric
+    case freeze
+    case smoke
+    case liquid
+    case stardust
+    case galaxy
+    case vortex
+    case glass
+    case glitch
+    case butterfly
 
-    var title: String {
-        switch self {
-        case .off: return "Off"
-        case .rotation: return "Rotation"
-        case .magnification: return "Magnification"
-        case .splash: return "Splash"
-        case .fire: return "Fire"
-        }
-    }
+    var title: String { rawValue.capitalized }
 
     var hoverScale: CGFloat { self == .magnification ? 1.70 : 1 }
-    var usesParticles: Bool { self == .splash || self == .fire }
+    static let playable = allCases.filter { $0 != .off && $0 != .random }
+
+    func resolve(excluding last: Self?) -> Self {
+        guard self == .random else { return self }
+        return Self.playable.filter { $0 != last }.randomElement() ?? .magnification
+    }
+
+    // Explicit indices match the shader, independent of the menu's visual order.
+    var shaderIndex: Int? {
+        switch self {
+        case .splash: return 0
+        case .fire: return 1
+        case .electric: return 2
+        case .freeze: return 3
+        case .smoke: return 4
+        case .vortex: return 5
+        case .liquid: return 6
+        case .stardust: return 7
+        case .magnetic: return 8
+        case .bounce: return 9
+        case .galaxy: return 10
+        case .glass: return 11
+        case .glitch: return 12
+        case .butterfly: return 13
+        case .off, .random, .rotation, .magnification: return nil
+        }
+    }
 
     var symbol: String {
         switch self {
@@ -34,6 +107,19 @@ enum LauncherEffectStyle: String, Codable, CaseIterable, Equatable {
         case .magnification: return "plus.magnifyingglass"
         case .splash: return "drop.fill"
         case .fire: return "flame.fill"
+        case .electric: return "bolt.fill"
+        case .freeze: return "snowflake"
+        case .smoke: return "smoke.fill"
+        case .vortex: return "tornado"
+        case .liquid: return "water.waves"
+        case .stardust: return "sparkles"
+        case .magnetic: return "cursorarrow.motionlines"
+        case .bounce: return "arrow.up.and.down"
+        case .galaxy: return "moon.stars.fill"
+        case .glass: return "cube.transparent"
+        case .glitch: return "waveform.path.ecg"
+        case .butterfly: return "leaf.fill"
+        case .random: return "shuffle"
         }
     }
 
@@ -85,6 +171,7 @@ struct LauncherRecord: Codable, Identifiable, Equatable {
     var groupOrder: Int?
     var opacity: Double
     var effectStyle: LauncherEffectStyle
+    var effectSettings: EffectSettings?
 
     init(
         id: UUID = UUID(),
@@ -121,6 +208,7 @@ struct LauncherRecord: Codable, Identifiable, Equatable {
         case groupOrder
         case opacity
         case effectStyle
+        case effectSettings
     }
 
     init(from decoder: Decoder) throws {
@@ -140,6 +228,7 @@ struct LauncherRecord: Codable, Identifiable, Equatable {
             LauncherEffectStyle.self,
             forKey: .effectStyle
         ) ?? .rotation
+        effectSettings = try container.decodeIfPresent(EffectSettings.self, forKey: .effectSettings)
     }
 
     static func clampedOpacity(_ value: Double) -> Double {
@@ -165,6 +254,7 @@ struct LauncherConfiguration: Codable, Equatable {
     var preferredSize: LauncherSize?
     var rotationSpeed: Double?
     var preferredEffect: LauncherEffectStyle?
+    var preferredEffectSettings: EffectSettings?
 
     var defaultEffect: LauncherEffectStyle { preferredEffect ?? launchers.first?.effectStyle ?? .rotation }
 
@@ -249,6 +339,25 @@ struct LauncherConfiguration: Codable, Equatable {
         preferredEffect = scope == .allIcons ? style : defaultEffect
         for i in launchers.indices where scope == .allIcons || launchers[i].id == id {
             launchers[i].effectStyle = style
+        }
+    }
+
+    func settings(for id: UUID, style: LauncherEffectStyle) -> HoverSettings {
+        let custom = launchers.first { $0.id == id }?.effectSettings
+        return (custom ?? preferredEffectSettings ?? EffectSettings()).resolved(for: style, legacySpeed: rotationMultiplier)
+    }
+
+    mutating func adjust(_ parameter: EffectParameter, to value: Double, for id: UUID, scope: IconScope) {
+        let inherited = preferredEffectSettings ?? EffectSettings()
+        if scope == .allIcons {
+            var defaults = inherited
+            defaults.set(parameter, to: value)
+            preferredEffectSettings = defaults
+        }
+        for i in launchers.indices where scope == .allIcons || launchers[i].id == id {
+            var settings = launchers[i].effectSettings ?? inherited
+            settings.set(parameter, to: value)
+            launchers[i].effectSettings = settings
         }
     }
 

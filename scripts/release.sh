@@ -17,7 +17,7 @@ BUILD_DIR="$PROJECT_DIR/build/release"
 ARCHIVE_PATH="$BUILD_DIR/LazyLauncher.xcarchive"
 APP_PATH="$ARCHIVE_PATH/Products/Applications/LazyLauncher.app"
 SUBMISSION_ZIP="$BUILD_DIR/LazyLauncher-notarization.zip"
-FINAL_ZIP="$BUILD_DIR/LazyLauncher-0.4.0.zip"
+FINAL_ZIP="$BUILD_DIR/LazyLauncher-0.5.1.zip"
 
 rm -rf "$BUILD_DIR"
 mkdir -p "$BUILD_DIR"

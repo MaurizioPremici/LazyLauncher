@@ -3,6 +3,16 @@ import Testing
 @testable import LazyLauncher
 
 struct ApplicationWindowServiceTests {
+    @Test func newWindowIsLimitedToWindowShortcuts() {
+        for id in ["com.google.Chrome", "com.apple.Safari", "com.brave.Browser",
+                   "org.mozilla.firefox", "com.microsoft.edgemac", "com.apple.finder"] {
+            #expect(LauncherWindows.canCreateWindow(for: id))
+        }
+        for id in ["com.apple.mail", "com.apple.TextEdit", "com.google.Chrome.fake", ""] {
+            #expect(!LauncherWindows.canCreateWindow(for: id))
+        }
+    }
+
     @Test @MainActor
     func runningApplicationActivationStillSendsWorkspaceOpenRequest() throws {
         var openedURLs: [URL] = []

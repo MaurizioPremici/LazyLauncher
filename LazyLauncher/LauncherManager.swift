@@ -210,9 +210,8 @@ final class LauncherManager: ObservableObject {
         save()
     }
 
-    func setRotationSpeed(_ speed: Double) {
-        guard configuration.rotationMultiplier != speed else { return }
-        configuration.rotationMultiplier = speed
+    func adjust(_ parameter: EffectParameter, to value: Double, for id: UUID, scope: IconScope) {
+        configuration.adjust(parameter, to: value, for: id, scope: scope)
         save()
     }
 
@@ -354,6 +353,12 @@ final class LauncherManager: ObservableObject {
             size: launcher.size,
             opacity: launcher.opacity,
             effectStyle: launcher.effectStyle,
+            settingsForEffect: { [weak self] style in
+                self?.configuration.settings(for: launcher.id, style: style) ?? HoverSettings()
+            },
+            onAdjustment: { [weak self] parameter, value, scope in
+                self?.adjust(parameter, to: value, for: launcher.id, scope: scope)
+            },
             isRunning: isApplicationRunning(launcher),
             screenFrame: screen.visibleFrame,
             origin: initialPosition(for: launcher, screenID: screenID, screen: screen),

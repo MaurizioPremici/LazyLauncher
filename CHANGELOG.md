@@ -2,6 +2,19 @@
 
 All notable changes to LazyLauncher are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses semantic versioning.
 
+## [Unreleased]
+
+## [0.5.1] - 2026-12-17
+
+- Every widget menu opens with All icons selected. Choose This icon for individual changes.
+- Right-click to access New Window in supported apps and Show Windows in running apps.
+
+## [0.5.0] - 2026-12-17
+
+- Added twelve hover effects, a Random option, and an animated preview in the English widget menu.
+- Speed, Intensity and Fade Out can be changed for the selected icon or all icons.
+- A long right click opens the window list with New Window in supported apps. A short right click opens settings.
+
 ## [0.4.0] - 2026-12-17
 
 - Choose This icon or All icons for size, opacity, and hover effects.

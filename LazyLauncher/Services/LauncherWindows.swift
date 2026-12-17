@@ -26,6 +26,100 @@ struct LauncherWindowChoice {
 enum LauncherWindows {
     private static let roles = ["AXStandardWindow", "AXDialog", "AXSystemDialog"]
 
+    // Restrict Command-N to apps where it creates a window, never a document,
+    // message, transaction, etc. No keystroke is posted to the foreground app.
+    private static let windowApps: Set<String> = [
+        "com.google.Chrome", "com.google.Chrome.beta", "com.google.Chrome.canary",
+        "org.chromium.Chromium", "com.brave.Browser", "com.microsoft.edgemac",
+        "org.mozilla.firefox", "org.mozilla.firefoxdeveloperedition", "com.apple.Safari",
+        "com.apple.SafariTechnologyPreview", "com.vivaldi.Vivaldi", "com.operasoftware.Opera",
+        "com.duckduckgo.macos.browser", "com.apple.finder", "com.apple.Terminal", "com.googlecode.iterm2"
+    ]
+
+    static func canCreateWindow(for identifier: String) -> Bool { windowApps.contains(identifier) }
+
+    @MainActor private static var helper: URL? {
+        guard let url = NSRunningApplication.runningApplications(withBundleIdentifier: "org.hammerspoon.Hammerspoon")
+            .first?.bundleURL?.appendingPathComponent("Contents/Frameworks/hs/hs"),
+              FileManager.default.isExecutableFile(atPath: url.path) else { return nil }
+        return url
+    }
+
+    enum CreationResult { case opened, needsPermission, unavailable }
+
+    @MainActor static func newWindow(for url: URL) async -> CreationResult {
+        guard let identifier = Bundle(url: url)?.bundleIdentifier, canCreateWindow(for: identifier) else {
+            return .unavailable
+        }
+        guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: identifier)
+            .first(where: { !$0.isTerminated && $0.bundleURL?.standardizedFileURL == url.standardizedFileURL }) else {
+            // A cold launch already opens a window. Never send a second request.
+            do {
+                _ = try await NSWorkspace.shared.openApplication(at: url, configuration: .init())
+                return .opened
+            } catch { return .unavailable }
+        }
+        return await newWindow(in: app)
+    }
+
+    @MainActor static func newWindow(in app: NSRunningApplication) async -> CreationResult {
+        guard !app.isTerminated, let identifier = app.bundleIdentifier,
+              canCreateWindow(for: identifier) else { return .unavailable }
+        let pid = app.processIdentifier
+        let trusted = AXIsProcessTrusted()
+        let helperURL = helper
+        guard trusted || helperURL != nil else { return .needsPermission }
+        let opened = await Task.detached(priority: .userInitiated) {
+            if trusted { return pressNewWindow(pid: pid) }
+            guard let helperURL else { return false }
+            let command = """
+            local app=hs.application.applicationForPID(\(pid))
+            if not app or app:bundleID()~="\(identifier)" then return false end
+            local bar=hs.axuielement.applicationElement(app):attributeValue("AXMenuBar")
+            if not bar then return false end
+            for _,item in ipairs(bar:attributeValue("AXChildren") or {}) do
+              local menu=(item:attributeValue("AXChildren") or {})[1]
+              if menu then
+                for _,entry in ipairs(menu:attributeValue("AXChildren") or {}) do
+                  if entry:attributeValue("AXMenuItemCmdChar")=="N" and
+                     entry:attributeValue("AXMenuItemCmdModifiers")==0 and entry:attributeValue("AXEnabled") then
+                    return not not entry:performAction("AXPress")
+                  end
+                end
+              end
+            end
+            return false
+            """
+            guard let data = run(helperURL, command) else { return false }
+            return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) == "true"
+        }.value
+        guard opened, !app.isTerminated else { return .unavailable }
+        if app.isHidden { app.unhide() }
+        NSApp.yieldActivation(to: app)
+        app.activate(options: [])
+        return .opened
+    }
+
+    private static func pressNewWindow(pid: pid_t) -> Bool {
+        let owner = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(owner, 0.6)
+        guard let bar = attribute(kAXMenuBarAttribute, on: owner),
+              CFGetTypeID(bar) == AXUIElementGetTypeID() else { return false }
+        func children(_ item: AXUIElement) -> [AXUIElement] {
+            attribute(kAXChildrenAttribute, on: item) as? [AXUIElement] ?? []
+        }
+        for item in children(bar as! AXUIElement) {
+            guard let menu = children(item).first else { continue }
+            for command in children(menu) {
+                guard attribute(kAXMenuItemCmdCharAttribute, on: command) as? String == "N",
+                      attribute(kAXMenuItemCmdModifiersAttribute, on: command) as? Int == 0,
+                      attribute(kAXEnabledAttribute, on: command) as? Bool == true else { continue }
+                return AXUIElementPerformAction(command, kAXPressAction as CFString) == .success
+            }
+        }
+        return false
+    }
+
     @MainActor
     static func choices(for url: URL) async -> [LauncherWindowChoice]? {
         guard let identifier = Bundle(url: url)?.bundleIdentifier else { return [] }
@@ -40,9 +134,7 @@ enum LauncherWindows {
         }
         // An optional, already-running local Hammerspoon instance can perform
         // this user-initiated operation when the launcher has no AX permission.
-        guard let url = NSRunningApplication.runningApplications(withBundleIdentifier: "org.hammerspoon.Hammerspoon")
-            .first?.bundleURL?.appendingPathComponent("Contents/Frameworks/hs/hs"),
-              FileManager.default.isExecutableFile(atPath: url.path) else { return nil }
+        guard let url = helper else { return nil }
         return await Task.detached(priority: .userInitiated) {
             helperChoices(pids: pids, bundle: identifier, url: url)
         }.value

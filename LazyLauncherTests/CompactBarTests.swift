@@ -113,7 +113,7 @@ struct CompactBarTests {
         let slider = try #require(view.subviews.compactMap { $0 as? NSSlider }.first { $0.maxValue == 120 })
         let selector = try #require(view.subviews.compactMap { $0 as? NSSegmentedControl }.first)
         let buttons = view.subviews.compactMap { $0 as? NSButton }
-        #expect(buttons.count == 5)
+        #expect(buttons.count == 18)
         for (index, name) in ["Magnify", "Splash"].enumerated() {
             if index == 1 { selector.selectedSegment = 1 }
             slider.doubleValue = Double(60 + index)
@@ -123,11 +123,11 @@ struct CompactBarTests {
         }
         #expect(sizes == [60, 61])
         #expect(styles == [.magnification, .splash])
-        #expect(scopes == [.thisIcon, .thisIcon, .allIcons, .allIcons])
+        #expect(scopes == [.allIcons, .allIcons, .thisIcon, .thisIcon])
     }
 
     @Test @MainActor
-    func opacityControlDefaultsToSelectedIconAndUsesIntegerPercentages() throws {
+    func opacityControlDefaultsToAllIconsAndUsesIntegerPercentages() throws {
         var config = sample(grouped: true)
         let first = config.launchers[0].id
         let created = config.createProfile(named: "Second")
@@ -140,17 +140,23 @@ struct CompactBarTests {
         let scope = try #require(view.subviews.compactMap { $0 as? NSSegmentedControl }.first)
         let amount = try #require(view.subviews.compactMap { $0 as? NSTextField }.first { $0.stringValue == "73%" })
         #expect(scope.selectedSegment == 0)
+        #expect(scope.label(forSegment: 0) == "All icons")
+        #expect(scope.label(forSegment: 1) == "This icon")
+        #expect(view.scope == .allIcons)
+        scope.selectedSegment = 1
+        #expect(view.scope == .thisIcon)
+        #expect(config.launchers.allSatisfy { $0.opacity == 1 })
         slider.doubleValue = 41.8
         _ = slider.sendAction(slider.action, to: slider.target)
         #expect(amount.stringValue == "42%")
         #expect(config.launchers[0].opacity == 0.42)
         #expect(config.launchers.dropFirst().allSatisfy { $0.opacity == 1 })
-        scope.selectedSegment = 1
+        scope.selectedSegment = 0
         slider.doubleValue = 66
         _ = slider.sendAction(slider.action, to: slider.target)
         #expect(amount.stringValue == "66%")
         #expect(config.launchers.allSatisfy { $0.opacity == 0.66 })
-        scope.selectedSegment = 0
+        scope.selectedSegment = 1
         slider.doubleValue = 1
         _ = slider.sendAction(slider.action, to: slider.target)
         #expect(config.launchers[0].opacity == LauncherRecord.minimumOpacity)

@@ -141,7 +141,7 @@ struct LauncherConfigurationTests {
     func oldEffectMigratesToRotation() throws {
         let old = try JSONDecoder().decode(LauncherEffectStyle.self, from: Data(#""subtle""#.utf8))
         #expect(old == .rotation)
-        #expect(LauncherEffectStyle.allCases.map(\.title) == ["Off", "Rotation", "Magnification", "Splash", "Fire"])
+        #expect(LauncherEffectStyle.playable.count == 16)
         #expect(LauncherEffectStyle.magnification.hoverScale == 1.70)
         #expect(LauncherEffectStyle.rotation.hoverScale == 1)
     }

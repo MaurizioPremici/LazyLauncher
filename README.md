@@ -34,9 +34,9 @@ LazyLauncher complements the Dock without changing any macOS system component or
 - One launcher copy per connected display with independent saved positions.
 - Application launch, activation, unhide, minimized-window restore, and raise behavior.
 - Apply size (48–120 pt), opacity (25–100%), and hover effects to one icon or all profiles.
-- Choose Off, Rotate, Magnify, Splash, or Fire directly in the widget menu.
-- Smooth magnification up to 170% with a gentle return to the original size.
-- Animated water and flames move with the icon and fade out when the pointer leaves.
+- Preview 16 hover effects before picking one, or choose Random for a different effect each time.
+- Adjust animation speed, intensity and fade duration for one icon or all profiles.
+- Right-click for **New Window** in supported apps or **Show Windows** in running apps. Hold the right mouse button to go straight to the window picker.
 - Thin green running-state line beneath active applications.
 - Grouping and independent horizontal or vertical alignment on each display.
 - User-defined profiles with immediate switching from the widget menu or manager.
@@ -82,19 +82,23 @@ The first launch creates the local configuration at:
 2. Choose an application from the Applications folder.
 3. Drag the floating icon to the preferred position.
 4. Click the icon to open, restore, or bring its application forward.
-5. Hold a running app’s icon for about 0.45 seconds to choose between its open windows. Dragging cancels the hold.
-6. Right-click a widget to manage its application, appearance, group, or profile.
+5. Right-click a widget to manage its application, appearance, group or profile. Pick **Show Windows** to switch between windows of a running app. Choose **New Window** to open a window in supported browsers, Finder or Terminal.
+6. Hold the right mouse button for about 0.45 seconds to reach the window picker directly. A long left click also opens the chooser when available. Dragging cancels the hold.
 
 ### Widget menu
 
 The top section opens or shows the linked app, reveals it in Finder, or requests a normal quit. The widget stays in place when you quit the app.
 
-Each menu opens with **This icon** selected. Choose **All icons** before adjusting Size, Opacity, or Hover effect to change every profile. Selecting a scope by itself leaves everything unchanged. Icons stay close together even when their sizes differ.
+Each menu opens with **All icons** selected. Changes to Size, Opacity, Hover effect and its controls apply to all icons in every profile. Choose **This icon** to adjust just the icon you clicked on all displays. Selecting a scope by itself leaves everything unchanged. Icons stay close together even when their sizes differ.
 
-- **Rotate** completes one turn. Reopen the menu to set rotation speed for all icons from 0.5× to 3×.
-- **Magnify** eases in and out while keeping the click target fixed.
-- **Splash** and **Fire** use Metal to animate water, flames, and the icon. The animation stops after a short fade. Magnification is the fallback if Metal is unavailable.
-- **Off** disables hover effects. All effects respect the macOS Reduce Motion setting.
+Hover over an effect button to see a sample using your icon. Click to apply it.
+
+- **Motion** includes Rotate, Magnify, Magnetic and Bounce. Magnify reaches 170% at normal intensity. Magnetic tracks the pointer.
+- **Elements** include Splash, Fire, Electric, Freeze, Smoke and Liquid.
+- **Light and particles** include Stardust, Galaxy, Vortex, Glass, Glitch and Butterfly.
+- **Random** avoids the previous effect on that icon. **Off** disables animations. All effects respect Reduce Motion. Magnify is the fallback if Metal is unavailable.
+
+Speed ranges from 0.5× to 3×, Intensity from 10% to 150%, and Fade Out from 0 to 1.5 seconds. Each control follows **Apply to**. A short hover on Rotate completes one turn.
 
 Use **Layout** to group icons or arrange them horizontally or vertically on this display. **Profiles** changes the active profile. **LazyLauncher** contains Show Manager, New Launcher, and Start at Login.
 

@@ -43,6 +43,7 @@ final class LauncherHoverRenderer {
         let canvas: SIMD4<Float>
         let motion: SIMD4<Float>
         let effect: SIMD4<Float>
+        let interaction: SIMD4<Float>
     }
 
     func draw(_ texture: MTLTexture, into target: MTLTexture, center: CGPoint, side: CGFloat,
@@ -57,8 +58,10 @@ final class LauncherHoverRenderer {
         var uniforms = Uniforms(
             canvas: SIMD4(Float(center.x), Float(center.y), Float(side), Float(frame.time)),
             motion: SIMD4(Float(frame.offset.x / 100), Float(frame.offset.y / 100), Float(frame.scale), Float(frame.angle)),
-            effect: SIMD4(Float(frame.intensity), style == .fire ? 1 : 0,
-                          dimension / Float(texture.width), dimension / Float(texture.height))
+            effect: SIMD4(Float(frame.strength), Float(style.shaderIndex ?? 0),
+                          dimension / Float(texture.width), dimension / Float(texture.height)),
+            interaction: SIMD4(Float(frame.pointer.x), Float(frame.pointer.y),
+                               Float(frame.exitProgress), Float(frame.intensity))
         )
         encoder.setRenderPipelineState(pipeline)
         encoder.setFragmentBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 0)
