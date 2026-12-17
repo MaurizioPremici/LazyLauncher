@@ -3,6 +3,29 @@ import Testing
 @testable import LazyLauncher
 
 struct ApplicationWindowServiceTests {
+    @Test
+    func chromePickerOpensOnlyWhenThereIsAChoice() {
+        var first = LauncherWindowChoice(title: "One", minimized: false, focus: {})
+        let minimized = LauncherWindowChoice(title: "Two", minimized: true, focus: {})
+        #expect(!LauncherWindowChoice.needsPicker(nil))
+        #expect(!LauncherWindowChoice.needsPicker([]))
+        #expect(!LauncherWindowChoice.needsPicker([first]))
+        #expect(LauncherWindowChoice.needsPicker([first, minimized]))
+        first.tabs = [LauncherTabChoice(title: "One", selected: true, focus: {})]
+        #expect(!LauncherWindowChoice.needsPicker([first]))
+        first.tabs.append(LauncherTabChoice(title: "Two", selected: false, focus: {}))
+        #expect(LauncherWindowChoice.needsPicker([first]))
+        #expect(LauncherWindows.supportsTabs("com.google.Chrome"))
+        #expect(!LauncherWindows.supportsTabs("com.google.Chrome.helper"))
+        #expect(!LauncherWindows.supportsTabs("org.blenderfoundation.blender"))
+    }
+
+    @Test
+    func tabLabelsDisambiguateEmptyAndDuplicateNames() {
+        let labels = LauncherWindowChoice.labels(for: ["Inbox", "", "Inbox", " Other\nTitle "], fallback: "Tab")
+        #expect(labels == ["Inbox (1)", "Tab 2", "Inbox (2)", "Other Title"])
+    }
+
     @Test @MainActor
     func onlyRealWindowsIdentifyInteractiveBlenderProcesses() {
         let windows: [[String: Any]] = [

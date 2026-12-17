@@ -1,6 +1,37 @@
 import AppKit
 
 enum LauncherArtwork {
+    static var desktopImage: NSImage {
+        NSImage(size: NSSize(width: 128, height: 128), flipped: false) { rect in
+            NSGraphicsContext.saveGraphicsState()
+            defer { NSGraphicsContext.restoreGraphicsState() }
+            let mask = NSBezierPath(roundedRect: rect.insetBy(dx: 1, dy: 1), xRadius: 29, yRadius: 29)
+            mask.addClip()
+            NSGradient(colors: [NSColor(srgbRed: 0.13, green: 0.21, blue: 0.72, alpha: 1),
+                                NSColor(srgbRed: 0.12, green: 0.65, blue: 0.98, alpha: 1),
+                                NSColor(srgbRed: 0.85, green: 0.99, blue: 0.98, alpha: 1)])?.draw(in: rect, angle: -78)
+            NSColor.white.withAlphaComponent(0.94).setFill()
+            NSBezierPath(ovalIn: NSRect(x: 79, y: 74, width: 25, height: 25)).fill()
+            for (i, color) in [NSColor.systemCyan, NSColor.systemBlue, NSColor.systemIndigo].enumerated() {
+                let wave = NSBezierPath()
+                let y = CGFloat(69 - i * 18)
+                wave.move(to: NSPoint(x: -8, y: y))
+                wave.curve(to: NSPoint(x: 140, y: y - 5),
+                           controlPoint1: NSPoint(x: 46, y: y + (i == 1 ? -62 : 42)),
+                           controlPoint2: NSPoint(x: 82, y: y + (i == 1 ? 58 : -66)))
+                wave.line(to: NSPoint(x: 140, y: -2))
+                wave.line(to: NSPoint(x: -8, y: -2))
+                wave.close()
+                NSGradient(starting: color, ending: color.blended(withFraction: 0.45, of: .black) ?? color)?
+                    .draw(in: wave, angle: -69)
+            }
+            NSColor.white.withAlphaComponent(0.6).setStroke()
+            mask.lineWidth = 3
+            mask.stroke()
+            return true
+        }
+    }
+
     static var trashIsFull: Bool { containsItems(at: LauncherRecord.trashURL) }
 
     static func containsItems(at directory: URL) -> Bool {
@@ -19,6 +50,7 @@ enum LauncherArtwork {
     // Normalize once at load time. Bundle icons often include a transparent
     // border of about 10% per side, but the amount varies between apps.
     static func image(for url: URL) -> NSImage {
+        if url == LauncherRecord.desktopURL { return desktopImage }
         let original = url == LauncherRecord.trashURL ? trashImage : NSWorkspace.shared.icon(forFile: url.path)
         var rect = CGRect(x: 0, y: 0, width: 256, height: 256)
         guard let source = original.cgImage(forProposedRect: &rect, context: nil, hints: nil),

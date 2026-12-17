@@ -10,9 +10,11 @@ LazyLauncher stores the following information on your Mac:
 
 - Profile names
 - Selected application paths and bundle identifiers
-- Launcher sizes, opacity, groups, screen positions and hover effect settings
+- Launcher sizes, opacity, groups, screen positions, separators, profile switches and hover effect settings
 
 The configuration is stored in `~/Library/Application Support/LazyLauncher/configuration.json`.
+
+When you choose a custom icon, LazyLauncher stores a PNG copy in `~/Library/Application Support/LazyLauncher/Icons/`. It leaves the source file and the application bundle unchanged. Restoring the original icon or removing the shortcut deletes the local copy.
 
 ## Data transmission
 
@@ -20,8 +22,12 @@ LazyLauncher contains no analytics, advertising, tracking, telemetry, cloud sync
 
 ## Permissions
 
-When you select New Window, LazyLauncher uses the chosen app’s menu through macOS Accessibility or an already running local Hammerspoon instance. The pointer position used for interactive effects stays in memory on this Mac.
+When you select New Window, LazyLauncher uses the chosen app’s menu through macOS Accessibility. The pointer position used for interactive effects and Auto Dim stays in memory on this Mac.
 
-Accessibility access is used to list, restore, raise or close the window you select. When direct access is unavailable, LazyLauncher can ask an already running local Hammerspoon instance for the selected app’s window titles, minimized state and close button availability. It uses process and window identifiers to target the selected window. Window titles are never written to the configuration or sent over the network. You can revoke this permission at any time in **System Settings → Privacy & Security → Accessibility**.
+Accessibility access lets LazyLauncher list, restore, raise, move, resize or close the window you select. Window titles stay in memory. You can revoke this permission at any time in **System Settings → Privacy & Security → Accessibility**.
 
-To distinguish the Blender interface from background renders, LazyLauncher checks window ownership and layer numbers locally. When Include Trash is enabled, it checks the local Trash directory’s item count and ignores Finder’s metadata file. It does not read file contents or empty the Trash.
+When Notification Badges is enabled for the active profile, LazyLauncher uses Accessibility to match Dock items to your shortcuts and check their badge labels every five seconds. Badge values stay in memory. LazyLauncher does not read notification contents or the Notification Center database.
+
+To distinguish the Blender interface from background renders, LazyLauncher checks window ownership and layer numbers locally. The Chrome picker reads tab labels and the selected state from the browser’s accessibility controls. It does not inspect page content, record tab titles or send them over the network.
+
+When Include Trash is enabled, LazyLauncher checks the local Trash directory’s item count and ignores Finder’s metadata file. It does not read file contents. Choosing Empty Trash… and confirming sends a local Automation request to Finder to permanently empty the system Trash. You can revoke this permission in **System Settings → Privacy & Security → Automation**.

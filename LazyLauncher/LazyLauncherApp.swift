@@ -131,6 +131,12 @@ struct StatusMenuView: View {
             manager.createLauncherFromPicker()
         }.onAppear { loginItem.refresh() }
 
+        Button("Show Desktop") { DesktopActions.showDesktop() }
+        Toggle("Include Show Desktop", isOn: Binding(
+            get: { manager.includesDesktop },
+            set: { manager.setIncludesDesktop($0) }
+        ))
+
         Toggle("Include Trash", isOn: Binding(
             get: { manager.includesTrash },
             set: { manager.setIncludesTrash($0) }

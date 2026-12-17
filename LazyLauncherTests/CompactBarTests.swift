@@ -23,6 +23,78 @@ struct CompactBarTests {
     }
 
     @Test
+    func regroupingSnapsOutliersToTheExistingRow() {
+        let row = (0..<8).map { CGRect(x: 974 + 38 * $0, y: 49, width: 37, height: 37) }
+        var staggered = row
+        staggered[6] = row[6].offsetBy(dx: 3, dy: -6)
+        staggered[7] = row[7].offsetBy(dx: 5, dy: -6)
+        let area = displays["a"]!
+        let fixed = LauncherLayout.upgradedFrames(staggered, in: area, grouped: true, separators: [])
+        #expect(fixed == row)
+        #expect(LauncherLayout.upgradedFrames(fixed, in: area, grouped: true, separators: []) == row)
+        #expect(LauncherLayout.upgradedFrames(staggered, in: area, grouped: false, separators: []) == staggered)
+        staggered[6] = row[6].offsetBy(dx: 6, dy: 39)
+        #expect(LauncherLayout.alignedGroup(staggered, in: area, separators: []) == row)
+    }
+
+    @Test
+    func regroupingPreservesDisplayOrderMixedSizesAndDividers() {
+        let column = [CGRect(x: -72, y: 310, width: 42, height: 42),
+                      CGRect(x: -88, y: 420, width: 60, height: 60),
+                      CGRect(x: -69, y: 240, width: 24, height: 24)]
+        let area = displays["b"]!
+        let aligned = LauncherLayout.alignedGroup(column, in: area, separators: [0])
+        #expect(LauncherLayout.visualOrder(aligned) == [1, 0, 2])
+        #expect(Set(aligned.map(\.midX)).count == 1)
+        #expect(aligned.map(\.size) == column.map(\.size))
+        #expect(aligned[1].minY - aligned[0].maxY == 15)
+        #expect(aligned[0].minY - aligned[2].maxY == 3)
+        #expect(aligned.allSatisfy(area.contains))
+        #expect(LauncherLayout.alignedGroup(aligned, in: area, separators: [0]) == aligned)
+    }
+
+    @Test
+    func upgradeOnlyAddsClearanceToTightColumns() throws {
+        var config = LauncherConfiguration.empty
+        let size = LauncherSize(points: 42)
+        // Saved 0.6.0 layout. The visual order can differ between displays.
+        for i in [2, 0, 1] {
+            config.launchers.append(LauncherRecord(
+                profileID: config.activeProfileID, applicationPath: "/Test\(i).app", size: size,
+                positions: ["a": SavedPosition(x: 546, y: Double(44 + 38 * i)),
+                            "b": SavedPosition(x: Double(-900 + 38 * i), y: 120)]
+            ))
+        }
+        config.launchers.append(LauncherRecord(
+            profileID: config.activeProfileID, applicationPath: "/Detached.app", size: size,
+            positions: ["a": SavedPosition(x: 1200, y: 410)]
+        ))
+        let before = config.launchers
+        let changed = config.compactLegacyBars(screens: displays)
+        #expect(changed)
+        #expect(config.launchers.map { $0.positions["a"]?.y } == [124, 44, 84, 410])
+        #expect(config.launchers.map { $0.positions["b"] } == before.map { $0.positions["b"] })
+        #expect(config.launchers.last == before.last)
+        let again = config.compactLegacyBars(screens: displays)
+        #expect(!again)
+    }
+
+    @Test
+    func indicatorHasClearanceAtEveryIconSize() {
+        for n in LauncherSize.minimum...LauncherSize.maximum {
+            let size = LauncherSize(points: n)
+            let frame = CGRect(x: 100, y: 240, width: size.panelSide, height: size.panelSide)
+            let pair = [frame, frame.offsetBy(dx: 0, dy: -frame.height)]
+            let area = CGRect(x: 0, y: 0, width: 1400, height: 900)
+            let column = LauncherLayout.vertical.arrange(pair, in: area)
+            let nextTop = column[1].minY + size.artworkFrame.maxY
+            #expect(column[0].minY - nextTop == 3)
+            let row = LauncherLayout.horizontal.arrange(pair, in: area)
+            #expect(row[1].minX - row[0].maxX == 1)
+        }
+    }
+
+    @Test
     func includeTrashIsOptionalUniqueAndScopedToActiveProfile() throws {
         var configuration = sample(grouped: true)
         let before = configuration.launchers
@@ -74,20 +146,20 @@ struct CompactBarTests {
         let right = left.offsetBy(dx: 61, dy: 0)
         let above = left.offsetBy(dx: 0, dy: 61)
         #expect(LauncherLayout.extraOrigin(beside: [right, left], side: 60, in: area) == CGPoint(x: -128, y: 90))
-        #expect(LauncherLayout.extraOrigin(beside: [left, above], side: 60, in: area) == CGPoint(x: -250, y: 29))
+        #expect(LauncherLayout.extraOrigin(beside: [left, above], side: 60, in: area) == CGPoint(x: -250, y: 27))
         let edge = [left, above].map { $0.offsetBy(dx: 0, dy: -90) }
-        #expect(LauncherLayout.extraOrigin(beside: edge, side: 60, in: area) == CGPoint(x: -250, y: 122))
+        #expect(LauncherLayout.extraOrigin(beside: edge, side: 60, in: area) == CGPoint(x: -250, y: 124))
     }
 
     @Test(arguments: [true, false])
-    func repeatedGrowthAndShrinkKeepsFourPointSpacing(grouped: Bool) throws {
+    func repeatedGrowthAndShrinkKeepsAxisSpacing(grouped: Bool) throws {
         var config = sample(grouped: grouped)
         let changed = config.compactLegacyBars(screens: displays)
         #expect(changed)
         let positions = config.launchers.map(\.positions)
         let again = config.compactLegacyBars(screens: displays)
         #expect(!again)
-        for n in [59, 120, 48, 65, 90, 50, 59] {
+        for n in [59, 120, 24, 48, 65, 90, 50, 59] {
             let size = LauncherSize(points: n)
             config.resize(to: size, for: config.launchers[0].id, scope: .allIcons, screens: displays)
             for i in 1..<config.launchers.count {
@@ -98,7 +170,7 @@ struct CompactBarTests {
                 let left = try #require(previous["b"])
                 let right = try #require(current["b"])
                 #expect(above.x == below.x && right.y == left.y)
-                #expect(above.y - below.y - size.artworkSide == 4)
+                #expect(above.y - below.y - size.artworkSide == 6)
                 #expect(right.x - left.x - size.artworkSide == 4)
                 #expect(above.y - below.y >= size.panelSide)
             }
@@ -125,7 +197,7 @@ struct CompactBarTests {
         config.resize(to: LauncherSize(points: 110), for: id, scope: .thisIcon, screens: displays)
         let selected = try #require(config.launchers[2].positions["a"])
         let next = try #require(config.launchers[3].positions["a"])
-        #expect(next.y - selected.y == Double(config.launchers[2].size.panelSide + LauncherLayout.gap))
+        #expect(next.y - selected.y == Double(config.launchers[2].size.panelSide + LauncherLayout.vertical.gap))
         #expect(config.launchers[5].positions["a"] == detached)
     }
 
@@ -135,7 +207,7 @@ struct CompactBarTests {
         config.compactLegacyBars(screens: displays)
         let before = config.launchers
         let id = before[2].id
-        for points in [120, 48, 77, 95, 59] {
+        for points in [120, 24, 48, 77, 95, 59] {
             config.resize(to: LauncherSize(points: points), for: id, scope: .thisIcon, screens: displays)
             #expect(config.preferredSize == nil)
             #expect(config.launchers[2].size.points == CGFloat(points))
@@ -143,13 +215,12 @@ struct CompactBarTests {
                 if record.id != id { #expect(record.size == before[i].size) }
                 guard i > 0 else { continue }
                 let prev = config.launchers[i - 1]
-                let pitch = Double(prev.size.panelSide + LauncherLayout.gap)
                 let a = try #require(record.positions["a"])
                 let b = try #require(record.positions["b"])
                 let previousA = try #require(prev.positions["a"])
                 let previousB = try #require(prev.positions["b"])
-                #expect(a.y - previousA.y == pitch)
-                #expect(b.x - previousB.x == pitch)
+                #expect(a.y - previousA.y == Double(prev.size.panelSide + LauncherLayout.vertical.gap))
+                #expect(b.x - previousB.x == Double(prev.size.panelSide + LauncherLayout.horizontal.gap))
             }
         }
         #expect(before == config.launchers)
@@ -168,6 +239,7 @@ struct CompactBarTests {
             scopes.append(scope)
         })
         let slider = try #require(view.subviews.compactMap { $0 as? NSSlider }.first { $0.maxValue == 120 })
+        #expect(slider.minValue == 24)
         let selector = try #require(view.subviews.compactMap { $0 as? NSSegmentedControl }.first)
         let buttons = view.subviews.compactMap { $0 as? NSButton }
         #expect(buttons.count == 18)

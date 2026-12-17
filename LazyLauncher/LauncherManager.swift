@@ -1,6 +1,7 @@
 import AppKit
 import Combine
 import Foundation
+import UniformTypeIdentifiers
 
 @MainActor
 final class LauncherManager: ObservableObject {
@@ -28,6 +29,16 @@ final class LauncherManager: ObservableObject {
     private var trashTimer: Timer?
     private var trashWasFull = false
     var includesTrash: Bool { configuration.trashLauncher != nil }
+    var includesDesktop: Bool { configuration.desktopLauncher != nil }
+    private let surfaces = BarSurfaces()
+    private var badgeTask: Task<Void, Never>?
+    private var idleTask: Task<Void, Never>?
+    private var dimmed = false
+    private var menuDepth = 0
+    private var customIcons: [UUID: NSImage] = [:]
+    private var iconStore: CustomIconStore {
+        CustomIconStore(directory: store.configurationURL.deletingLastPathComponent().appendingPathComponent("Icons"))
+    }
 
     private init(
         store: ConfigurationStore = ConfigurationStore(),
@@ -53,6 +64,9 @@ final class LauncherManager: ObservableObject {
     func start() {
         guard !hasStarted else { return }
         hasStarted = true
+        for launcher in configuration.launchers {
+            customIcons[launcher.id] = iconStore.image(for: launcher.id)
+        }
         windowService.onStateChange = { [weak self] in self?.refreshRunningStates() }
         windowService.onError = { [weak self] in self?.actionError = $0 }
         synchronizeWindows()
@@ -111,27 +125,40 @@ final class LauncherManager: ObservableObject {
         }
     }
 
+    func setIncludesDesktop(_ include: Bool) {
+        guard include != includesDesktop else { return }
+        if include, let record = configuration.addDesktop() {
+            createWindows(for: record)
+            persistControllerPositions(for: [record.id])
+            save()
+        } else if let record = configuration.desktopLauncher {
+            removeLauncherImmediately(id: record.id)
+        }
+    }
+
     private func monitorTrash() {
         trashTimer?.invalidate()
         trashTimer = nil
-        guard let id = configuration.trashLauncher?.id else { return }
+        guard includesTrash else { return }
         trashWasFull = LauncherArtwork.trashIsFull
         let timer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self, self.configuration.trashLauncher?.id == id else { return }
-                let full = LauncherArtwork.trashIsFull
-                guard self.trashWasFull != full else { return }
-                self.trashWasFull = full
-                self.controllers[id]?.values.forEach { $0.updateApplication(LauncherRecord.trashURL, displayName: "Trash") }
-                self.objectWillChange.send()
-            }
+            MainActor.assumeIsolated { self?.refreshTrash() }
         }
         timer.tolerance = 1
         trashTimer = timer
     }
 
+    func refreshTrash() {
+        guard let id = configuration.trashLauncher?.id else { return }
+        let full = LauncherArtwork.trashIsFull
+        guard trashWasFull != full else { return }
+        trashWasFull = full
+        controllers[id]?.values.forEach { $0.updateApplication(LauncherRecord.trashURL, displayName: "Trash") }
+        objectWillChange.send()
+    }
+
     func reassignLauncher(id: UUID) {
-        guard configuration.trashLauncher?.id != id else { return }
+        guard configuration.trashLauncher?.id != id, configuration.desktopLauncher?.id != id else { return }
         guard
             let url = ApplicationPicker.chooseApplication(),
             ApplicationSelectionValidator.accepts(url),
@@ -140,7 +167,9 @@ final class LauncherManager: ObservableObject {
 
         configuration.launchers[index].applicationPath = url.path
         configuration.launchers[index].bundleIdentifier = Bundle(url: url)?.bundleIdentifier
+        if customIcons[id] != nil { restoreIcon(id) }
         controllers[id]?.values.forEach {
+            $0.updateBadge(nil)
             $0.updateApplication(url, displayName: configuration.launchers[index].applicationName)
             $0.updateRunningState(isApplicationRunning(configuration.launchers[index]))
         }
@@ -163,7 +192,9 @@ final class LauncherManager: ObservableObject {
 
     @discardableResult
     func deleteProfile(id: UUID) -> Bool {
+        let removed = configuration.launchers.filter { $0.profileID == id }
         guard configuration.deleteProfile(id: id) else { return false }
+        for record in removed { deleteCustomIcon(record.id) }
         profileDidChange()
         return true
     }
@@ -181,6 +212,10 @@ final class LauncherManager: ObservableObject {
             return
         }
         actionError = nil
+        if configuration.desktopLauncher?.id == id {
+            DesktopActions.showDesktop()
+            return
+        }
         if configuration.trashLauncher?.id == id {
             if !NSWorkspace.shared.open(url) {
                 actionError = "Finder could not open the Trash."
@@ -192,7 +227,8 @@ final class LauncherManager: ObservableObject {
     }
 
     func quitApplication(for launcherID: UUID) {
-        guard configuration.trashLauncher?.id != launcherID, let url = resolvedURL(for: launcherID) else { return }
+        guard configuration.trashLauncher?.id != launcherID, configuration.desktopLauncher?.id != launcherID,
+              let url = resolvedURL(for: launcherID) else { return }
         actionError = nil
         windowService.quit(url)
     }
@@ -229,6 +265,7 @@ final class LauncherManager: ObservableObject {
                 }
             }
         }
+        redrawBar()
         save()
     }
 
@@ -239,9 +276,11 @@ final class LauncherManager: ObservableObject {
         let ids = launchers.filter { $0.groupID == group }.map(\.id)
         guard ids.count > 1 else { return }
         let members = ids.compactMap { controllers[$0]?[screenID] }
-        let frames = layout.arrange(members.compactMap(\.frame), in: screen.visibleFrame)
+        let separators = Set(ids.indices.filter { hasSeparator(ids[$0]) })
+        let frames = layout.arrange(members.compactMap(\.frame), in: screen.visibleFrame, separators: separators)
         for (controller, frame) in zip(members, frames) { controller.setOrigin(frame.origin) }
         persistControllerPositions(for: ids, only: screenID)
+        redrawBar()
         save()
     }
 
@@ -277,18 +316,22 @@ final class LauncherManager: ObservableObject {
     }
 
     func groupAllVisibleLaunchers(on screenID: String) {
-        let candidates = launchers.filter { $0.groupID == nil }
-        persistControllerPositions(for: candidates.map(\.id))
-        let orderedIDs = candidates.sorted {
-            let leftX = controllers[$0.id]?[screenID]?.frame?.minX ?? 0
-            let rightX = controllers[$1.id]?[screenID]?.frame?.minX ?? 0
-            return leftX < rightX
-        }.map(\.id)
+        let ids = launchers.filter { $0.groupID == nil }.map(\.id)
+        let current = ids.compactMap { controllers[$0]?[screenID]?.frame }
+        guard current.count == ids.count else { return }
+        let ordered = LauncherLayout.visualOrder(current).map { ids[$0] }
+        guard configuration.groupLaunchers(orderedIDs: ordered, profileID: configuration.activeProfileID) != nil
+        else { return }
 
-        guard configuration.groupLaunchers(
-            orderedIDs: orderedIDs,
-            profileID: configuration.activeProfileID
-        ) != nil else { return }
+        let separators = Set(ids.indices.filter { hasSeparator(ids[$0]) })
+        for (display, area) in visibleAreas {
+            let frames = ids.compactMap { controllers[$0]?[display]?.frame }
+            guard frames.count == ids.count else { continue }
+            let aligned = LauncherLayout.alignedGroup(frames, in: area, separators: separators)
+            for (id, frame) in zip(ids, aligned) { controllers[id]?[display]?.setOrigin(frame.origin) }
+        }
+        persistControllerPositions(for: ids)
+        redrawBar()
         save()
     }
 
@@ -323,6 +366,8 @@ final class LauncherManager: ObservableObject {
         controllers[id]?.values.forEach { $0.close() }
         controllers[id] = nil
         configuration.launchers.removeAll { $0.id == id }
+        deleteCustomIcon(id)
+        redrawBar()
         if removedTrash { monitorTrash() }
 
         if let groupID {
@@ -380,6 +425,7 @@ final class LauncherManager: ObservableObject {
             controllers[launcher.id] = launcherControllers
         }
         monitorTrash()
+        updateBarFeatures()
     }
 
     private func createWindows(for launcher: LauncherRecord) {
@@ -388,6 +434,8 @@ final class LauncherManager: ObservableObject {
             result[screenIdentifier(screen)] = createController(for: launcher, on: screen)
         }
         controllers[launcher.id] = result
+        redrawBar()
+        barActivity()
     }
 
     private func createController(
@@ -434,7 +482,7 @@ final class LauncherManager: ObservableObject {
             canQuit: { [weak self] in
                 guard let self, let index = self.launcherIndex(launcher.id) else { return false }
                 let record = self.configuration.launchers[index]
-                guard !record.isTrash, let app = LauncherApplications.target(at: record.applicationURL) else { return false }
+                guard !record.isShortcut, let app = LauncherApplications.target(at: record.applicationURL) else { return false }
                 return LauncherApplications.canQuit(app)
             },
             onQuit: { [weak self] in self?.quitApplication(for: launcher.id) },
@@ -442,6 +490,7 @@ final class LauncherManager: ObservableObject {
             onDragBy: { [weak self] in self?.moveLauncher(id: launcher.id, screenID: screenID, by: $0) },
             onDragEnded: { [weak self] in self?.finishMoving(id: launcher.id) }
         )
+        controller.bind(manager: self, id: launcher.id, image: customIcons[launcher.id])
         controller.showLauncher()
         return controller
     }
@@ -457,7 +506,7 @@ final class LauncherManager: ObservableObject {
     }
 
     private func moveLauncher(id: UUID, screenID: String, by requestedDelta: NSPoint) {
-        guard let index = launcherIndex(id) else { return }
+        guard !activeProfile.enabled(.lockPosition), let index = launcherIndex(id) else { return }
         let groupID = configuration.launchers[index].groupID
         let ids = groupID.map(groupMemberIDs) ?? [id]
         let activeControllers = ids.compactMap { controllers[$0]?[screenID] }
@@ -478,10 +527,11 @@ final class LauncherManager: ObservableObject {
             y: min(max(requestedDelta.y, visible.minY - minY), visible.maxY - maxY)
         )
         activeControllers.forEach { $0.move(by: delta) }
+        redrawBar()
     }
 
     private func finishMoving(id: UUID) {
-        guard let index = launcherIndex(id) else { return }
+        guard !activeProfile.enabled(.lockPosition), let index = launcherIndex(id) else { return }
         let ids = configuration.launchers[index].groupID.map(groupMemberIDs) ?? [id]
         persistControllerPositions(for: ids)
         save()
@@ -512,16 +562,18 @@ final class LauncherManager: ObservableObject {
         if let saved = launcher.positions[screenID] {
             return clamp(NSPoint(x: saved.x, y: saved.y), side: side, inside: frame)
         }
-        if launcher.isTrash {
-            let frames = launchers.filter { !$0.isTrash }.compactMap { controllers[$0.id]?[screenID]?.frame }
+        if launcher.isShortcut {
+            let frames = launchers.filter { $0.id != launcher.id }.compactMap { controllers[$0.id]?[screenID]?.frame }
             if let origin = LauncherLayout.extraOrigin(beside: frames, side: side, in: frame) { return origin }
         }
         let index = launchers.firstIndex(where: { $0.id == launcher.id }) ?? 0
-        let pitch = (launchers.map { $0.size.panelSide }.max() ?? side) + LauncherLayout.gap
-        let rows = max(1, Int((frame.height - 24) / pitch))
+        let largest = launchers.map { $0.size.panelSide }.max() ?? side
+        let rowPitch = largest + LauncherLayout.vertical.gap
+        let columnPitch = largest + LauncherLayout.horizontal.gap
+        let rows = max(1, Int((frame.height - 24) / rowPitch))
         return clamp(NSPoint(
-            x: frame.maxX - side - 24 - CGFloat(index / rows) * pitch,
-            y: frame.maxY - side - 24 - CGFloat(index % rows) * pitch
+            x: frame.maxX - side - 24 - CGFloat(index / rows) * columnPitch,
+            y: frame.maxY - side - 24 - CGFloat(index % rows) * rowPitch
         ), side: side, inside: frame)
     }
 
@@ -542,7 +594,7 @@ final class LauncherManager: ObservableObject {
     private func resolvedURL(for launcherID: UUID) -> URL? {
         guard let index = launcherIndex(launcherID) else { return nil }
         let launcher = configuration.launchers[index]
-        if launcher.isTrash { return launcher.applicationURL }
+        if launcher.isShortcut { return launcher.applicationURL }
         guard let url = resolver.resolve(
             path: launcher.applicationPath,
             bundleIdentifier: launcher.bundleIdentifier
@@ -581,5 +633,146 @@ final class LauncherManager: ObservableObject {
             x: min(max(position.x, frame.minX), max(frame.minX, frame.maxX - side)),
             y: min(max(position.y, frame.minY), max(frame.minY, frame.maxY - side))
         )
+    }
+}
+
+extension LauncherManager {
+    func setFeature(_ feature: BarFeature, enabled: Bool) {
+        guard activeProfile.enabled(feature) != enabled else { return }
+        configuration.setFeature(feature, enabled: enabled)
+        updateBarFeatures()
+        save()
+        if feature == .badges && enabled && !accessibilityGranted {
+            requestAccessibilityPermission()
+        }
+    }
+
+    private func updateBarFeatures() {
+        redrawBar()
+        barActivity()
+        badgeTask?.cancel()
+        for windows in controllers.values { windows.values.forEach { $0.updateBadge(nil) } }
+        guard activeProfile.enabled(.badges) else { return }
+        badgeTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                guard let records = self?.launchers else { return }
+                let ids = Set(records.compactMap(\.bundleIdentifier))
+                let badges = await DockBadges.read(for: ids)
+                guard !Task.isCancelled else { return }
+                for record in records {
+                    let label = record.bundleIdentifier.flatMap { badges[$0] }
+                    self?.controllers[record.id]?.values.forEach { $0.updateBadge(label) }
+                }
+                try? await Task.sleep(for: .seconds(5))
+            }
+        }
+    }
+
+    func trackingMenu(_ tracking: Bool) {
+        menuDepth = max(0, menuDepth + (tracking ? 1 : -1))
+        barActivity()
+    }
+
+    func barActivity() {
+        idleTask?.cancel()
+        changeDimming(false)
+        guard activeProfile.enabled(.autoDim), menuDepth == 0 else { return }
+        idleTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(3))
+            guard !Task.isCancelled, let self else { return }
+            let point = NSEvent.mouseLocation
+            guard !self.controllers.values.contains(where: {
+                $0.values.contains { $0.frame?.contains(point) == true }
+            }) else { return }
+            self.changeDimming(true)
+        }
+    }
+
+    private func changeDimming(_ value: Bool) {
+        guard value != dimmed else { return }
+        dimmed = value
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : (value ? 0.42 : 0.12)
+            for record in launchers {
+                for controller in controllers[record.id]?.values ?? [:].values {
+                    controller.window?.animator().alphaValue = record.opacity * (value ? 0.40 : 1)
+                }
+            }
+            surfaces.setDimmed(value)
+        }
+    }
+
+    func hasSeparator(_ id: UUID) -> Bool {
+        guard let index = launcherIndex(id) else { return false }
+        return configuration.launchers[index].hasSeparator
+    }
+
+    func toggleSeparator(_ id: UUID) {
+        guard let index = launcherIndex(id) else { return }
+        configuration.launchers[index].separatorBefore = !configuration.launchers[index].hasSeparator
+        for (screenID, area) in visibleAreas {
+            let ids = launchers.map(\.id).filter { controllers[$0]?[screenID]?.frame != nil }
+            let frames = ids.compactMap { controllers[$0]?[screenID]?.frame }
+            guard let selected = ids.firstIndex(of: id),
+                  let members = LauncherLayout.runs(frames).first(where: { $0.contains(selected) }) else { continue }
+            let run = members.map { frames[$0] }
+            let separated = Set(members.indices.filter { hasSeparator(ids[members[$0]]) })
+            let packed = LauncherLayout.direction(of: run).arrange(run, in: area, separators: separated)
+            for (item, rect) in zip(members, packed) { controllers[ids[item]]?[screenID]?.setOrigin(rect.origin) }
+            persistControllerPositions(for: members.map { ids[$0] }, only: screenID)
+        }
+        redrawBar()
+        save()
+    }
+
+    private func redrawBar() {
+        let glass = activeProfile.enabled(.glass)
+        let records = launchers
+        var decorations: [BarDecoration] = []
+        if glass || records.contains(where: \.hasSeparator) {
+            for screen in NSScreen.screens {
+                let key = screenIdentifier(screen)
+                let placed = records.filter { controllers[$0.id]?[key]?.frame != nil }
+                let frames = placed.compactMap { controllers[$0.id]?[key]?.frame }
+                let separated = Set(placed.indices.filter { placed[$0].hasSeparator })
+                decorations += BarDecoration.make(frames: frames, separators: separated,
+                                                  glass: glass, screen: screen.frame)
+            }
+        }
+        surfaces.update(decorations, dimmed: dimmed)
+    }
+
+    func customIcon(_ id: UUID) -> NSImage? { customIcons[id] }
+
+    func chooseIcon(_ id: UUID) {
+        let picker = NSOpenPanel()
+        picker.allowedContentTypes = CustomIconStore.supportedTypes
+        picker.message = "Choose an SVG, PNG, JPEG or another supported image."
+        picker.canChooseDirectories = false
+        picker.allowsMultipleSelection = false
+        picker.title = "Custom Icon"
+        picker.prompt = "Use Icon"
+        NSApp.activate(ignoringOtherApps: true)
+        guard picker.runModal() == .OK, let url = picker.url, launcherIndex(id) != nil else { return }
+        do {
+            let image = try iconStore.save(url, for: id)
+            customIcons[id] = image
+            controllers[id]?.values.forEach { $0.updateCustomIcon(image) }
+            objectWillChange.send()
+        } catch { NSAlert(error: error).runModal() }
+    }
+
+    func restoreIcon(_ id: UUID) {
+        do {
+            try iconStore.remove(id)
+            customIcons[id] = nil
+            controllers[id]?.values.forEach { $0.updateCustomIcon(nil) }
+            objectWillChange.send()
+        } catch { NSAlert(error: error).runModal() }
+    }
+
+    private func deleteCustomIcon(_ id: UUID) {
+        guard customIcons.removeValue(forKey: id) != nil else { return }
+        do { try iconStore.remove(id) } catch { actionError = error.localizedDescription }
     }
 }

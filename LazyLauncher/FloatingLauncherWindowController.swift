@@ -84,7 +84,7 @@ final class FloatingLauncherWindowController: NSWindowController {
         panel.hidesOnDeactivate = false
         panel.isReleasedWhenClosed = false
         panel.becomesKeyOnlyIfNeeded = true
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
         super.init(window: panel)
     }
 
@@ -95,6 +95,15 @@ final class FloatingLauncherWindowController: NSWindowController {
     var frame: NSRect? { window?.frame }
 
     func showLauncher() { window?.orderFrontRegardless() }
+
+    func bind(manager: LauncherManager, id: UUID, image: NSImage?) {
+        launcherView.manager = manager
+        launcherView.recordID = id
+        if let image { updateCustomIcon(image) }
+    }
+
+    func updateCustomIcon(_ image: NSImage?) { launcherView.updateCustomIcon(image) }
+    func updateBadge(_ value: String?) { launcherView.updateBadge(value) }
 
     func updateApplication(_ url: URL?, displayName: String) {
         launcherView.updateApplication(url, displayName: displayName)
@@ -148,8 +157,13 @@ final class FloatingLauncherWindowController: NSWindowController {
 
 @MainActor
 private final class LauncherIconView: NSView, NSMenuItemValidation {
+    weak var manager: LauncherManager?
+    var recordID: UUID?
+    private let badge = BadgeView()
+    private var customIcon: NSImage?
     private var applicationURL: URL?
     private var isTrash: Bool { applicationURL == LauncherRecord.trashURL }
+    private var isDesktop: Bool { applicationURL == LauncherRecord.desktopURL }
     private var displayName: String
     private var launcherSize: LauncherSize
     private var launcherOpacity: Double
@@ -271,6 +285,8 @@ private final class LauncherIconView: NSView, NSMenuItemValidation {
         runningIndicator.layer?.shadowRadius = 1.5
         runningIndicator.layer?.shadowOffset = .zero
         addSubview(runningIndicator)
+        badge.isHidden = true
+        addSubview(badge)
         updateIcon()
         updateIndicatorLayout()
         updateRunningState(isRunning)
@@ -296,10 +312,17 @@ private final class LauncherIconView: NSView, NSMenuItemValidation {
     override func hitTest(_ point: NSPoint) -> NSView? { self }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
-    override func mouseEntered(with event: NSEvent) { setHovered(true) }
-    override func mouseExited(with event: NSEvent) { setHovered(false) }
+    override func mouseEntered(with event: NSEvent) {
+        manager?.barActivity()
+        setHovered(true)
+    }
+    override func mouseExited(with event: NSEvent) {
+        setHovered(false)
+        manager?.barActivity()
+    }
 
     override func mouseDown(with event: NSEvent) {
+        manager?.barActivity()
         holdTask?.cancel()
         pointerInteraction.begin(at: NSEvent.mouseLocation)
         setPressed(true)
@@ -326,6 +349,7 @@ private final class LauncherIconView: NSView, NSMenuItemValidation {
     }
 
     override func mouseUp(with event: NSEvent) {
+        manager?.barActivity()
         holdTask?.cancel()
         holdTask = nil
         setPressed(false)
@@ -333,9 +357,27 @@ private final class LauncherIconView: NSView, NSMenuItemValidation {
         case .finishDrag:
             onDragEnded()
         case .activate:
-            onActivate()
+            activateOrChooseTab()
         case .consumed:
             break
+        }
+    }
+
+    private func activateOrChooseTab() {
+        guard isRunning, let url = applicationURL, let identifier = Bundle(url: url)?.bundleIdentifier,
+              LauncherWindows.supportsTabs(identifier) else {
+            onActivate()
+            return
+        }
+        holdTask = Task { @MainActor [weak self] in
+            let choices = await LauncherWindows.choices(for: url)
+            guard !Task.isCancelled, let self, self.applicationURL == url,
+                  self.window?.isVisible == true else { return }
+            if LauncherWindowChoice.needsPicker(choices) {
+                self.showWindows(choices)
+            } else {
+                self.onActivate()
+            }
         }
     }
 
@@ -355,9 +397,28 @@ private final class LauncherIconView: NSView, NSMenuItemValidation {
                 menu.addItem(.sectionHeader(title: "No open windows"))
             }
             let titles = LauncherWindowChoice.labels(for: choices.map(\.title))
-            for (choice, title) in zip(choices, titles) {
+            let grouped = !closing && choices.contains { !$0.tabs.isEmpty }
+            for (index, choice) in choices.enumerated() {
                 if closing && choice.close == nil { continue }
-                let row = item(title, closing ? #selector(closeWindow(_:)) : #selector(focusWindow(_:)))
+                if grouped {
+                    if index > 0 { menu.addItem(.separator()) }
+                    var heading = "Window \(index + 1)"
+                    if choice.minimized { heading += " · Minimized" }
+                    if choice.tabs.count > 1 { heading += " · \(choice.tabs.count) tabs" }
+                    menu.addItem(.sectionHeader(title: heading))
+                    if !choice.tabs.isEmpty {
+                        let labels = LauncherWindowChoice.labels(for: choice.tabs.map(\.title), fallback: "Tab")
+                        for (tab, label) in zip(choice.tabs, labels) {
+                            let row = item(label, #selector(focusTab(_:)))
+                            row.representedObject = tab
+                            row.state = tab.selected ? .on : .off
+                            row.toolTip = tab.title
+                            menu.addItem(row)
+                        }
+                        continue
+                    }
+                }
+                let row = item(titles[index], closing ? #selector(closeWindow(_:)) : #selector(focusWindow(_:)))
                 row.representedObject = choice
                 row.image = NSImage(systemSymbolName: closing ? "xmark.circle" : (choice.minimized ? "minus.rectangle" : "macwindow"),
                                     accessibilityDescription: closing ? "Close window" : (choice.minimized ? "Minimized" : "Window"))
@@ -374,6 +435,10 @@ private final class LauncherIconView: NSView, NSMenuItemValidation {
 
     @objc private func focusWindow(_ sender: NSMenuItem) {
         (sender.representedObject as? LauncherWindowChoice)?.focus()
+    }
+
+    @objc private func focusTab(_ sender: NSMenuItem) {
+        (sender.representedObject as? LauncherTabChoice)?.focus()
     }
 
     @objc private func closeWindow(_ sender: NSMenuItem) {
@@ -420,7 +485,7 @@ private final class LauncherIconView: NSView, NSMenuItemValidation {
     }
 
     private var canCreateWindow: Bool {
-        guard !isTrash, let url = applicationURL, let id = Bundle(url: url)?.bundleIdentifier else { return false }
+        guard !isTrash, !isDesktop, let url = applicationURL, let id = Bundle(url: url)?.bundleIdentifier else { return false }
         return LauncherWindows.canCreateWindow(for: id)
     }
 
@@ -442,7 +507,7 @@ private final class LauncherIconView: NSView, NSMenuItemValidation {
     }
 
     private func presentWindowPicker(for url: URL, fallbackToSettings: Bool, closing: Bool = false) async {
-        let choices = await LauncherWindows.choices(for: url)
+        let choices = await LauncherWindows.choices(for: url, includeTabs: !closing)
         guard !Task.isCancelled, applicationURL == url, window?.isVisible == true else { return }
         if choices?.isEmpty == true && !canCreateWindow && fallbackToSettings {
             showBesideIcon(createContextMenu())
@@ -471,6 +536,8 @@ private final class LauncherIconView: NSView, NSMenuItemValidation {
 
     private func showBesideIcon(_ menu: NSMenu) {
         guard let window else { return }
+        manager?.trackingMenu(true)
+        defer { manager?.trackingMenu(false) }
         let point = LauncherMenuPlacement.origin(for: menu.size, icon: window.frame, screen: screenFrame)
         let panel = menu.items.compactMap { $0.view as? AppearanceControl }.first
         panel?.beginTracking()
@@ -490,6 +557,7 @@ private final class LauncherIconView: NSView, NSMenuItemValidation {
         launcherSize = size
         frame = NSRect(origin: .zero, size: NSSize(width: size.panelSide, height: size.panelSide))
         imageView.frame = size.artworkFrame
+        badge.resize(side: size.panelSide)
         updateIndicatorLayout()
         updateTrackingAreas()
     }
@@ -513,7 +581,7 @@ private final class LauncherIconView: NSView, NSMenuItemValidation {
 
     private func createContextMenu() -> NSMenu {
         let menu = NSMenu()
-        let open = item(isRunning ? "Show \(displayName)" : "Open \(displayName)", #selector(openApplication))
+        let open = item(isDesktop ? displayName : (isRunning ? "Show \(displayName)" : "Open \(displayName)"), #selector(openApplication))
         open.image = imageView.image?.copy() as? NSImage
         open.image?.size = NSSize(width: 24, height: 24)
         menu.addItem(open)
@@ -522,9 +590,12 @@ private final class LauncherIconView: NSView, NSMenuItemValidation {
             let windows = item("Show Windows", #selector(showOpenWindows), "rectangle.stack")
             windows.toolTip = "Hold right-click on the icon for quick access"
             menu.addItem(windows)
+            addDisplayMenu(to: menu)
             menu.addItem(item("Close Window…", #selector(chooseWindowToClose), "xmark.rectangle"))
         }
-        if !isTrash {
+        if isTrash {
+            TrashCommand.shared.addItem(to: menu, for: applicationURL)
+        } else if !isDesktop {
             menu.addItem(item("Find in Finder", #selector(findInFinder), "folder"))
             if canQuit() { menu.addItem(item("Quit \(displayName)", #selector(quitApplication), "power")) }
         }
@@ -538,6 +609,7 @@ private final class LauncherIconView: NSView, NSMenuItemValidation {
                                             onEffect: onEffectStyleChange)
         menu.addItem(appearance)
         menu.addItem(.separator())
+        addCustomizationMenu(to: menu)
 
         if isGrouped() || canGroup() {
             let layout = submenu("Layout", symbol: "rectangle.3.group", in: menu)
@@ -561,7 +633,11 @@ private final class LauncherIconView: NSView, NSMenuItemValidation {
 
         let settings = submenu("LazyLauncher", symbol: "gearshape", in: menu)
         settings.addItem(item("Show Manager", #selector(showManager), "rectangle.grid.2x2"))
+        settings.addItem(item("Show Desktop", #selector(showDesktop), "desktopcomputer"))
         settings.addItem(item("New Launcher…", #selector(createNewLauncher), "plus"))
+        let desktop = item("Include Show Desktop", #selector(toggleDesktop), "macwindow")
+        desktop.state = manager?.includesDesktop == true ? .on : .off
+        settings.addItem(desktop)
         let trash = item("Include Trash", #selector(toggleTrash), "trash")
         trash.state = LauncherManager.shared.includesTrash ? .on : .off
         settings.addItem(trash)
@@ -572,9 +648,6 @@ private final class LauncherIconView: NSView, NSMenuItemValidation {
         start.state = login.needsApproval ? .mixed : (login.isEnabled ? .on : .off)
         settings.addItem(start)
 
-        menu.addItem(.separator())
-        if !isTrash { menu.addItem(item("Change App…", #selector(reassignApplication), "arrow.triangle.2.circlepath")) }
-        menu.addItem(item("Remove Widget", #selector(removeWidget), "trash"))
         return menu
     }
 
@@ -604,6 +677,11 @@ private final class LauncherIconView: NSView, NSMenuItemValidation {
         }
     }
     @objc private func showManager() { onShowManager() }
+    @objc private func showDesktop() { DesktopActions.showDesktop() }
+    @objc private func toggleDesktop() {
+        guard let manager else { return }
+        manager.setIncludesDesktop(!manager.includesDesktop)
+    }
     @objc private func toggleTrash() {
         let manager = LauncherManager.shared
         manager.setIncludesTrash(!manager.includesTrash)
@@ -648,8 +726,21 @@ private final class LauncherIconView: NSView, NSMenuItemValidation {
     @objc private func quitApplication() { onQuit() }
     @objc private func removeWidget() { onRemove() }
 
+    func updateBadge(_ value: String?) {
+        badge.setValue(value, side: launcherSize.panelSide)
+    }
+
+    func updateCustomIcon(_ image: NSImage?) {
+        customIcon = image
+        cancelInteraction()
+        updateIcon()
+    }
+
     private func updateIcon() {
-        if let applicationURL {
+        if let customIcon {
+            imageView.image = customIcon
+            imageView.alphaValue = 1
+        } else if let applicationURL {
             imageView.image = LauncherArtwork.image(for: applicationURL)
             imageView.alphaValue = 1
         } else {
@@ -709,7 +800,7 @@ private final class LauncherIconView: NSView, NSMenuItemValidation {
         rotationEnd = nil
         let artwork = window.convertToScreen(imageView.convert(imageView.bounds, to: nil))
         preview.show(image: image, frame: artwork, visible: screenFrame, style: currentEffect,
-                     opacity: window.alphaValue * (applicationURL == nil ? 0.75 : 1), parent: window,
+                     opacity: launcherOpacity * (applicationURL == nil ? 0.75 : 1), parent: window,
                      settings: settings)
         imageView.isHidden = true
         if currentEffect == .rotation {
@@ -758,5 +849,107 @@ private final class LauncherIconView: NSView, NSMenuItemValidation {
             height: min(indicatorSize.height, LauncherSize.markerStrip)
         )
         runningIndicator.layer?.cornerRadius = runningIndicator.frame.height / 2
+    }
+}
+
+private extension LauncherIconView {
+    func addCustomizationMenu(to menu: NSMenu) {
+        let options = submenu("Customize", symbol: "slider.horizontal.3", in: menu)
+        if let manager, let recordID {
+            options.addItem(.sectionHeader(title: "This profile"))
+            for feature in BarFeature.allCases {
+                let setting = item(feature.title, #selector(toggleFeature(_:)), feature.symbol)
+                setting.representedObject = feature.rawValue
+                setting.state = manager.activeProfile.enabled(feature) ? .on : .off
+                setting.toolTip = feature.hint
+                options.addItem(setting)
+            }
+            options.addItem(.separator())
+            options.addItem(.sectionHeader(title: "This icon"))
+            options.addItem(item("Custom Icon…", #selector(changeIcon), "photo"))
+            if customIcon != nil {
+                options.addItem(item("Restore Original Icon", #selector(restoreIcon), "arrow.counterclockwise"))
+            }
+            let divider = item("Separator Before", #selector(toggleSeparator), "rectangle.split.2x1")
+            divider.state = manager.hasSeparator(recordID) ? .on : .off
+            options.addItem(divider)
+            options.addItem(.separator())
+        }
+        if !isTrash && !isDesktop {
+            options.addItem(item("Change App…", #selector(reassignApplication), "arrow.triangle.2.circlepath"))
+        }
+        options.addItem(item("Remove Widget", #selector(removeWidget), "trash"))
+    }
+
+    @objc func toggleFeature(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String, let feature = BarFeature(rawValue: raw),
+              let manager else { return }
+        manager.setFeature(feature, enabled: !manager.activeProfile.enabled(feature))
+    }
+
+    @objc func toggleSeparator() {
+        if let recordID { manager?.toggleSeparator(recordID) }
+    }
+
+    @objc func changeIcon() {
+        guard let recordID, let manager else { return }
+        Task { @MainActor in manager.chooseIcon(recordID) }
+    }
+
+    @objc func restoreIcon() {
+        if let recordID { manager?.restoreIcon(recordID) }
+    }
+
+    func addDisplayMenu(to menu: NSMenu) {
+        let targets = DisplayTarget.connected
+        guard targets.count > 1 else { return }
+        let displays = submenu("Move to Display", symbol: "display.2", in: menu)
+        for screen in targets {
+            let option = item(screen.name, #selector(selectDisplay(_:)), "display")
+            option.representedObject = screen.id
+            displays.addItem(option)
+        }
+    }
+
+    @objc func selectDisplay(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? CGDirectDisplayID,
+              let display = DisplayTarget.connected.first(where: { $0.id == id }),
+              let url = applicationURL else { return }
+        holdTask?.cancel()
+        holdTask = Task { @MainActor [weak self] in
+            let choices = await LauncherWindows.choices(for: url, includeTabs: false)
+            guard !Task.isCancelled, let self, self.applicationURL == url, self.window?.isVisible == true else { return }
+            guard let choices else { self.enableAccessibility(); return }
+            if choices.count == 1, let move = choices.first?.move {
+                let result = await move(display.id)
+                result.presentFailure()
+                return
+            }
+            let menu = NSMenu()
+            menu.addItem(.sectionHeader(title: "Move to \(display.name)"))
+            if choices.isEmpty { menu.addItem(.sectionHeader(title: "No open windows")) }
+            let titles = LauncherWindowChoice.labels(for: choices.map(\.title))
+            for (choice, title) in zip(choices, titles) {
+                guard let move = choice.move else { continue }
+                let row = item(title, #selector(moveWindow(_:)), choice.minimized ? "minus.rectangle" : "macwindow")
+                row.representedObject = MoveRequest(displayID: display.id, action: move)
+                row.toolTip = choice.title
+                menu.addItem(row)
+            }
+            self.showBesideIcon(menu)
+        }
+    }
+
+    struct MoveRequest {
+        let displayID: CGDirectDisplayID
+        let action: @MainActor (CGDirectDisplayID) async -> WindowMoveResult
+    }
+
+    @objc func moveWindow(_ sender: NSMenuItem) {
+        guard let request = sender.representedObject as? MoveRequest else { return }
+        Task { @MainActor in
+            let result = await request.action(request.displayID)
+            result.presentFailure()
+        }
     }
 }

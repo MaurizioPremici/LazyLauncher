@@ -146,10 +146,43 @@ enum LauncherEffectStyle: String, Codable, CaseIterable, Equatable {
     }
 }
 
+enum BarFeature: String, CaseIterable, Codable {
+    case glass, badges, autoDim, lockPosition
+
+    var hint: String? {
+        switch self {
+        case .badges: return "Mirror available Dock badges"
+        case .autoDim: return "Fade to 40% after 3 seconds"
+        case .glass, .lockPosition: return nil
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .glass: return "Glass Mode"
+        case .badges: return "Notification Badges"
+        case .autoDim: return "Auto Dim"
+        case .lockPosition: return "Lock Position"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .glass: return "rectangle.on.rectangle"
+        case .badges: return "app.badge"
+        case .autoDim: return "sun.min"
+        case .lockPosition: return "lock"
+        }
+    }
+}
+
 struct ProfileRecord: Codable, Identifiable, Equatable {
     let id: UUID
     var name: String
     var isDefault: Bool
+    var barFeatures: Set<BarFeature>?
+
+    func enabled(_ feature: BarFeature) -> Bool { barFeatures?.contains(feature) == true }
 
     init(id: UUID = UUID(), name: String, isDefault: Bool = false) {
         self.id = id
@@ -165,6 +198,12 @@ struct LauncherRecord: Codable, Identifiable, Equatable {
     static let trashURL = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent(".Trash", isDirectory: true)
     var isTrash: Bool { applicationPath == Self.trashPath }
+    static let desktopPath = "lazylauncher://desktop"
+    static let desktopURL = URL(string: desktopPath)!
+    var isDesktop: Bool { applicationPath == Self.desktopPath }
+    var isShortcut: Bool { isTrash || isDesktop }
+    var separatorBefore: Bool?
+    var hasSeparator: Bool { separatorBefore == true }
 
     let id: UUID
     var profileID: UUID
@@ -214,6 +253,7 @@ struct LauncherRecord: Codable, Identifiable, Equatable {
         case opacity
         case effectStyle
         case effectSettings
+        case separatorBefore
     }
 
     init(from decoder: Decoder) throws {
@@ -234,6 +274,7 @@ struct LauncherRecord: Codable, Identifiable, Equatable {
             forKey: .effectStyle
         ) ?? .rotation
         effectSettings = try container.decodeIfPresent(EffectSettings.self, forKey: .effectSettings)
+        separatorBefore = try container.decodeIfPresent(Bool.self, forKey: .separatorBefore)
     }
 
     static func clampedOpacity(_ value: Double) -> Double {
@@ -241,11 +282,13 @@ struct LauncherRecord: Codable, Identifiable, Equatable {
     }
 
     var applicationURL: URL {
-        isTrash ? Self.trashURL : URL(fileURLWithPath: applicationPath)
+        if isDesktop { return Self.desktopURL }
+        return isTrash ? Self.trashURL : URL(fileURLWithPath: applicationPath)
     }
 
     var applicationName: String {
-        isTrash ? "Trash" : applicationURL.deletingPathExtension().lastPathComponent
+        if isDesktop { return "Show Desktop" }
+        return isTrash ? "Trash" : applicationURL.deletingPathExtension().lastPathComponent
     }
 }
 
@@ -291,12 +334,32 @@ struct LauncherConfiguration: Codable, Equatable {
         launchers.first { $0.profileID == activeProfileID && $0.isTrash }
     }
 
+    var desktopLauncher: LauncherRecord? {
+        launchers.first { $0.profileID == activeProfileID && $0.isDesktop }
+    }
+
+    mutating func setFeature(_ feature: BarFeature, enabled: Bool) {
+        guard let index = profiles.firstIndex(where: { $0.id == activeProfileID }) else { return }
+        var features = profiles[index].barFeatures ?? []
+        if enabled { features.insert(feature) } else { features.remove(feature) }
+        profiles[index].barFeatures = features.isEmpty ? nil : features
+    }
+
     mutating func addTrash() -> LauncherRecord? {
         guard trashLauncher == nil else { return nil }
+        return addShortcut(path: LauncherRecord.trashPath)
+    }
+
+    mutating func addDesktop() -> LauncherRecord? {
+        guard desktopLauncher == nil else { return nil }
+        return addShortcut(path: LauncherRecord.desktopPath)
+    }
+
+    private mutating func addShortcut(path: String) -> LauncherRecord {
         let members = launchers.filter { $0.profileID == activeProfileID }
         let first = members.first
         let group = members.allSatisfy { $0.groupID == first?.groupID } ? first?.groupID : nil
-        let record = LauncherRecord(profileID: activeProfileID, applicationPath: LauncherRecord.trashPath,
+        let record = LauncherRecord(profileID: activeProfileID, applicationPath: path,
                                     size: preferredSize ?? first?.size ?? .small,
                                     groupID: group, groupOrder: group == nil ? nil : members.count,
                                     opacity: first?.opacity ?? 1, effectStyle: defaultEffect)

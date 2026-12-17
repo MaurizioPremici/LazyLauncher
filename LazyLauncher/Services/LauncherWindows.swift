@@ -1,6 +1,12 @@
 import AppKit
 import ApplicationServices
 
+struct LauncherTabChoice {
+    let title: String
+    let selected: Bool
+    let focus: @MainActor () -> Void
+}
+
 /// Titles stay in memory only for the lifetime of the menu. Always address the
 /// selected window by its accessibility element or its process and window IDs.
 struct LauncherWindowChoice {
@@ -8,6 +14,13 @@ struct LauncherWindowChoice {
     let minimized: Bool
     let focus: @MainActor () -> Void
     var close: (@MainActor () -> Void)?
+    var move: (@MainActor (CGDirectDisplayID) async -> WindowMoveResult)?
+    var tabs: [LauncherTabChoice] = []
+
+    static func needsPicker(_ choices: [LauncherWindowChoice]?) -> Bool {
+        guard let choices else { return false }
+        return choices.count > 1 || (choices.first?.tabs.count ?? 0) > 1
+    }
 
     init(title: String, minimized: Bool, focus: @escaping @MainActor () -> Void) {
         self.title = title
@@ -15,14 +28,14 @@ struct LauncherWindowChoice {
         self.focus = focus
     }
 
-    static func labels(for titles: [String]) -> [String] {
+    static func labels(for titles: [String], fallback: String = "Window") -> [String] {
         let cleaned = titles.map { raw in
             String(raw.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ").prefix(80))
         }
         let counts = Dictionary(grouping: cleaned, by: { $0 }).mapValues(\.count)
         var seen = [String: Int]()
         return cleaned.enumerated().map { index, text in
-            guard !text.isEmpty else { return "Window \(index + 1)" }
+            guard !text.isEmpty else { return "\(fallback) \(index + 1)" }
             guard counts[text, default: 0] > 1 else { return text }
             seen[text, default: 0] += 1
             return "\(text) (\(seen[text]!))"
@@ -32,6 +45,9 @@ struct LauncherWindowChoice {
 
 enum LauncherWindows {
     private static let roles = ["AXStandardWindow", "AXDialog", "AXSystemDialog"]
+    static func supportsTabs(_ identifier: String) -> Bool {
+        ["com.google.Chrome", "com.google.Chrome.beta", "com.google.Chrome.canary"].contains(identifier)
+    }
 
     // Restrict Command-N to apps where it creates a window, never a document,
     // message, transaction, etc. No keystroke is posted to the foreground app.
@@ -44,13 +60,6 @@ enum LauncherWindows {
     ]
 
     static func canCreateWindow(for identifier: String) -> Bool { windowApps.contains(identifier) }
-
-    @MainActor private static var helper: URL? {
-        guard let url = NSRunningApplication.runningApplications(withBundleIdentifier: "org.hammerspoon.Hammerspoon")
-            .first?.bundleURL?.appendingPathComponent("Contents/Frameworks/hs/hs"),
-              FileManager.default.isExecutableFile(atPath: url.path) else { return nil }
-        return url
-    }
 
     enum CreationResult { case opened, needsPermission, unavailable }
 
@@ -70,32 +79,9 @@ enum LauncherWindows {
         guard !app.isTerminated, let identifier = app.bundleIdentifier,
               canCreateWindow(for: identifier) else { return .unavailable }
         let pid = app.processIdentifier
-        let trusted = AXIsProcessTrusted()
-        let helperURL = helper
-        guard trusted || helperURL != nil else { return .needsPermission }
+        guard AXIsProcessTrusted() else { return .needsPermission }
         let opened = await Task.detached(priority: .userInitiated) {
-            if trusted { return pressNewWindow(pid: pid) }
-            guard let helperURL else { return false }
-            let command = """
-            local app=hs.application.applicationForPID(\(pid))
-            if not app or app:bundleID()~="\(identifier)" then return false end
-            local bar=hs.axuielement.applicationElement(app):attributeValue("AXMenuBar")
-            if not bar then return false end
-            for _,item in ipairs(bar:attributeValue("AXChildren") or {}) do
-              local menu=(item:attributeValue("AXChildren") or {})[1]
-              if menu then
-                for _,entry in ipairs(menu:attributeValue("AXChildren") or {}) do
-                  if entry:attributeValue("AXMenuItemCmdChar")=="N" and
-                     entry:attributeValue("AXMenuItemCmdModifiers")==0 and entry:attributeValue("AXEnabled") then
-                    return not not entry:performAction("AXPress")
-                  end
-                end
-              end
-            end
-            return false
-            """
-            guard let data = run(helperURL, command) else { return false }
-            return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) == "true"
+            pressNewWindow(pid: pid)
         }.value
         guard opened, !app.isTerminated else { return .unavailable }
         if app.isHidden { app.unhide() }
@@ -125,21 +111,15 @@ enum LauncherWindows {
     }
 
     @MainActor
-    static func choices(for url: URL) async -> [LauncherWindowChoice]? {
+    static func choices(for url: URL, includeTabs: Bool = true) async -> [LauncherWindowChoice]? {
         guard let identifier = Bundle(url: url)?.bundleIdentifier else { return [] }
         let apps = LauncherApplications.running(at: url, identifier: identifier)
         guard !apps.isEmpty else { return [] }
         let pids = apps.map(\.processIdentifier)
-        if AXIsProcessTrusted() {
-            return await Task.detached(priority: .userInitiated) {
-                pids.flatMap { nativeChoices(pid: $0, bundle: identifier) }
-            }.value
-        }
-        // An optional, already-running local Hammerspoon instance can perform
-        // this user-initiated operation when the launcher has no AX permission.
-        guard let url = helper else { return nil }
+        let showTabs = includeTabs && supportsTabs(identifier)
+        guard AXIsProcessTrusted() else { return nil }
         return await Task.detached(priority: .userInitiated) {
-            helperChoices(pids: pids, bundle: identifier, url: url)
+            pids.flatMap { nativeChoices(pid: $0, bundle: identifier, includeTabs: showTabs) }
         }.value
     }
 
@@ -149,7 +129,24 @@ enum LauncherWindows {
         return value
     }
 
-    private static func nativeChoices(pid: pid_t, bundle: String) -> [LauncherWindowChoice] {
+    // Visit Chrome's tab strip only. Never descend into the page or text fields.
+    private static func tabButtons(in node: AXUIElement, depth: Int = 0) -> [AXUIElement] {
+        guard depth < 14, let children = attribute(kAXChildrenAttribute, on: node) as? [AXUIElement] else { return [] }
+        var tabs: [AXUIElement] = []
+        for child in children {
+            guard let role = attribute(kAXRoleAttribute, on: child) as? String else { continue }
+            if role == kAXRadioButtonRole, attribute(kAXSubroleAttribute, on: child) as? String == "AXTabButton" {
+                tabs.append(child)
+            } else if role == kAXTabGroupRole || role == kAXGroupRole || role == kAXScrollAreaRole || role == kAXSplitGroupRole {
+                let nested = tabButtons(in: child, depth: depth + 1)
+                if role == kAXTabGroupRole, !nested.isEmpty { return nested }
+                tabs += nested
+            }
+        }
+        return tabs
+    }
+
+    private static func nativeChoices(pid: pid_t, bundle: String, includeTabs: Bool) -> [LauncherWindowChoice] {
         let owner = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(owner, 0.35)
         let windows = attribute(kAXWindowsAttribute, on: owner) as? [AXUIElement] ?? []
@@ -170,6 +167,31 @@ enum LauncherWindows {
                 AXUIElementSetAttributeValue(window, kAXMainAttribute as CFString, kCFBooleanTrue)
                 AXUIElementPerformAction(window, kAXRaiseAction as CFString)
             }
+            choice.move = { displayID in
+                let screens = DisplayTarget.connected
+                guard let target = screens.first(where: { $0.id == displayID }) else { return .disconnected }
+                guard let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated,
+                      app.bundleIdentifier == bundle else { return .unavailable }
+                if app.isHidden { app.unhide() }
+                let result = await Task.detached(priority: .userInitiated) {
+                    DesktopActions.move(window: window, to: target, screens: screens)
+                }.value
+                if result == .moved { AXUIElementPerformAction(window, kAXRaiseAction as CFString) }
+                return result
+            }
+            if includeTabs {
+                let raise = choice.focus
+                choice.tabs = tabButtons(in: window).map { button in
+                    let name = attribute(kAXTitleAttribute, on: button) as? String ?? ""
+                    let selected = attribute(kAXValueAttribute, on: button) as? Bool ?? false
+                    return LauncherTabChoice(title: name, selected: selected) {
+                        guard NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == bundle,
+                              attribute(kAXSubroleAttribute, on: button) as? String == "AXTabButton" else { return }
+                        raise()
+                        if AXUIElementPerformAction(button, kAXPressAction as CFString) != .success { NSSound.beep() }
+                    }
+                }
+            }
             if let button = closeButton(for: window), attribute(kAXEnabledAttribute, on: button) as? Bool == true {
                 choice.close = {
                     guard let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated,
@@ -189,81 +211,5 @@ enum LauncherWindows {
         guard let value = attribute(kAXCloseButtonAttribute, on: window),
               CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
         return (value as! AXUIElement)
-    }
-
-    private struct Entry: Decodable {
-        let pid: Int32
-        let id: UInt32
-        let title: String
-        let minimized: Bool
-        let closable: Bool
-    }
-
-    private static func helperChoices(pids: [pid_t], bundle: String, url: URL) -> [LauncherWindowChoice]? {
-        let ids = pids.map(String.init).joined(separator: ",")
-        let command = """
-        local result = {}
-        for _,pid in ipairs({\(ids)}) do
-          local app=hs.application.applicationForPID(pid)
-          if app then
-            local ax=hs.axuielement.applicationElement(app)
-            for _,el in ipairs(ax:attributeValue("AXWindows") or {}) do
-              local kind=el:attributeValue("AXSubrole")
-              if kind=="AXStandardWindow" or kind=="AXDialog" or kind=="AXSystemDialog" then
-                local w=el:asHSWindow()
-                if w and w:id() then
-                  local button=el:attributeValue("AXCloseButton")
-                  local closable=button and button:attributeValue("AXEnabled") or false
-                  table.insert(result,{pid=pid,id=w:id(),title=w:title() or "",minimized=w:isMinimized(),closable=closable})
-                end
-              end
-            end
-          end
-        end
-        return #result==0 and "[]" or hs.json.encode(result)
-        """
-        guard let data = run(url, command), let entries = try? JSONDecoder().decode([Entry].self, from: data)
-        else { return nil }
-        return entries.filter { pids.contains($0.pid) }.map { entry in
-            @MainActor func perform(close: Bool) {
-                guard NSRunningApplication(processIdentifier: entry.pid)?.bundleIdentifier == bundle else { return }
-                let operation = """
-                local app=hs.application.applicationForPID(\(entry.pid))
-                if not app then return end
-                for _,el in ipairs(hs.axuielement.applicationElement(app):attributeValue("AXWindows") or {}) do
-                  local w=el:asHSWindow()
-                  if w and w:id()==\(entry.id) then
-                    if app:isHidden() then app:unhide() end
-                    if w:isMinimized() then w:unminimize() end
-                    w:focus()
-                    if \(close ? "true" : "false") then
-                      local button=el:attributeValue("AXCloseButton")
-                      if button and button:attributeValue("AXEnabled") then button:performAction("AXPress") end
-                    end
-                    return
-                  end
-                end
-                """
-                DispatchQueue.global(qos: .userInitiated).async { _ = run(url, operation) }
-            }
-            var choice = LauncherWindowChoice(title: entry.title, minimized: entry.minimized) { perform(close: false) }
-            if entry.closable { choice.close = { perform(close: true) } }
-            return choice
-        }
-    }
-
-    private static func run(_ url: URL, _ command: String) -> Data? {
-        let task = Process(), output = Pipe()
-        task.executableURL = url
-        task.arguments = ["-q", "-t", "2", "-c", command]
-        task.standardInput = FileHandle.nullDevice
-        task.standardOutput = output
-        task.standardError = FileHandle.nullDevice
-        do {
-            try task.run()
-            let data = output.fileHandleForReading.readDataToEndOfFile()
-            task.waitUntilExit()
-            return task.terminationStatus == 0 ? data : nil
-        } catch { return nil }
     }
 }

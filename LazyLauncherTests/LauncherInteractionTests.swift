@@ -4,12 +4,12 @@ import Testing
 
 struct LauncherInteractionTests {
     @Test
-    func sliderStartsAtSmallAndMigratesSavedSizes() throws {
+    func smallerSliderMinimumKeepsSmallAsDefaultAndMigratesSavedSizes() throws {
         let fresh = LauncherRecord(profileID: UUID(), applicationPath: "/Applications/Example.app")
         #expect(fresh.size.points == 48)
-        #expect(LauncherSize(points: 8).points == 48)
+        #expect(LauncherSize(points: 8).points == 24)
         #expect(LauncherSize(points: 500).points == 120)
-        for (stored, points) in [("\"small\"",48),("\"medium\"",72),("63",63)] {
+        for (stored, points) in [("\"small\"",48),("\"medium\"",72),("24",24),("36",36),("63",63)] {
             let size = try JSONDecoder().decode(LauncherSize.self, from: Data(stored.utf8))
             #expect(size == LauncherSize(points: points))
             let data = try JSONEncoder().encode(size)

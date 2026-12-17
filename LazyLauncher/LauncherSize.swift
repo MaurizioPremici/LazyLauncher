@@ -1,7 +1,7 @@
 import CoreGraphics
 
 struct LauncherSize: Codable, Equatable {
-    static let minimum = 48
+    static let minimum = 24
     static let maximum = 120
     static let small = LauncherSize(points: 48)
     static let medium = LauncherSize(points: 72)

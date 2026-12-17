@@ -22,7 +22,7 @@ The Dock is designed as a general application bar. LazyLauncher is designed for 
 - **Movable groups:** arrange launchers visually, group them, and move the entire arrangement while preserving relative positions.
 - **Direct application control:** open, restore, raise, or quit the linked application from the floating icon.
 - **Persistent layout:** launcher size, opacity, profile, group, and monitor position are restored between sessions.
-- **No duplicated configuration:** LazyLauncher automatically uses the official icon from the selected macOS application.
+- **Custom artwork** lets you replace the app icon in LazyLauncher and restore the original at any time.
 - **Local-first operation:** no account, analytics, cloud service, AI model, advertising, or external API.
 
 LazyLauncher complements the Dock without changing any macOS system component or normal Dock behavior. It is most useful for applications that are opened or recalled repeatedly while other apps remain full screen.
@@ -33,7 +33,7 @@ LazyLauncher complements the Dock without changing any macOS system component or
 - Floating panels visible across macOS Spaces, including full-screen Spaces.
 - One launcher copy per connected display with independent saved positions.
 - Application launch, activation, unhide, minimized-window restore, and raise behavior.
-- Apply size (48–120 pt), opacity (25–100%), and hover effects to one icon or all profiles.
+- Apply size (24–120 pt, 48 pt by default), opacity (25–100%), and hover effects to one icon or all profiles.
 - Preview 16 hover effects before picking one, or choose Random for a different effect each time.
 - Adjust animation speed, intensity and fade duration for one icon or all profiles.
 - Right-click for **New Window** in supported apps or **Show Windows** in running apps. Hold the right mouse button to go straight to the window picker.
@@ -43,6 +43,8 @@ LazyLauncher complements the Dock without changing any macOS system component or
 - Context-menu access to the manager, application reassignment, quitting, and widget removal.
 - Start at Login and Find in Finder in the widget and menu bar menus.
 - An optional Trash shortcut for each profile, with empty and full artwork.
+- Move an app window to another display or reveal the desktop.
+- Frosted glass, separators, custom icons, Dock badges, idle dimming and position locking.
 - Automatic recovery when an application moves but retains its bundle identifier.
 - Reduce Motion support.
 - Local JSON configuration with migration from earlier FloatLaunch builds.
@@ -52,7 +54,7 @@ LazyLauncher complements the Dock without changing any macOS system component or
 - macOS 15.3 or later.
 - Apple Silicon or an Intel Mac supported by macOS 15.
 - Xcode 16.4 or later when installing from source.
-- Accessibility permission for precise window restoration and raising.
+- Enable macOS Accessibility to manage windows and tabs or display Dock badges. The launcher works without any third-party utilities.
 
 ## Installation from source
 
@@ -69,7 +71,7 @@ In Xcode:
 1. Select the `LazyLauncher` scheme and the `My Mac` destination.
 2. Open **Signing & Capabilities** and select your Apple development team if Xcode requests a signing identity.
 3. Press **Run** or use `Command-R`.
-4. In macOS, open **System Settings → Privacy & Security → Accessibility** and enable LazyLauncher when precise window restoration is required.
+4. For window controls, the Chrome tab picker or notification badges, enable LazyLauncher in **System Settings → Privacy & Security → Accessibility**.
 
 The first launch creates the local configuration at:
 
@@ -86,13 +88,21 @@ The first launch creates the local configuration at:
 5. Right-click a widget to manage its application, appearance, group or profile. Pick **Show Windows** to switch between windows of a running app. Choose **New Window** to open a window in supported browsers, Finder or Terminal.
 6. Hold the right mouse button for about 0.45 seconds to reach the window picker directly. A long left click also opens the chooser when available. Dragging cancels the hold.
 
+With Accessibility enabled and multiple windows or tabs in Google Chrome, a single click opens a picker. Tabs are grouped by window, with a checkmark next to the active tab. Select a row to bring that page forward. Windows without a visible tab strip appear as a single row. When there is only one page, a click brings Chrome forward directly.
+
 ### Widget menu
 
 The top section opens or shows the linked app, reveals it in Finder, or requests a normal quit. The widget stays in place when you quit the app.
 
+With two or more displays, right-click a running app and choose **Move to Display**. Pick a display, then a window if there are several. The window keeps its relative position and shrinks if necessary to fit. Exit full screen before moving a window.
+
+Choose **LazyLauncher → Show Desktop** to reveal the desktop. Use the same command to return to your windows. **Include Show Desktop** adds a dedicated shortcut to the active profile. Both commands are also in the menu bar.
+
 **Close Window…** lets you select one window with an enabled close button. **Quit** requests a normal exit from the selected app. Both respect the app’s save prompts. Blender opens a graphical session even when a background render is registered with macOS. Its background workers are excluded from the window and quit commands.
 
 To add the system Trash to the current profile, right-click any widget and select **LazyLauncher → Include Trash**. You can also use the menu bar or the manager. Click the shortcut to open Trash in Finder. Turning the option off leaves your files untouched. The shortcut is off by default.
+
+Right-click a full Trash shortcut and choose **Empty Trash…**. The default button is **Cancel**. Confirming asks Finder to permanently empty the system Trash, including items on connected drives. macOS may ask for permission to control Finder the first time. You can review this under **System Settings → Privacy & Security → Automation**.
 
 Each menu opens with **All icons** selected. Changes to Size, Opacity, Hover effect and its controls apply to all icons in every profile. Choose **This icon** to adjust just the icon you clicked on all displays. Selecting a scope by itself leaves everything unchanged. Icons stay close together even when their sizes differ.
 
@@ -107,19 +117,28 @@ Speed ranges from 0.5× to 3×, Intensity from 10% to 150%, and Fade Out from 0 
 
 Use **Layout** to group icons or arrange them horizontally or vertically on this display. **Profiles** changes the active profile. **LazyLauncher** contains Show Manager, New Launcher, and Start at Login.
 
-**Change App** assigns a different application to this icon. **Remove Widget** removes the shortcut and leaves its application running.
+### Customize
+
+Right-click a widget and open **Customize**. The first four switches apply to the active profile. They start off and are also available from **Customize** in the manager.
+
+- **Glass Mode** puts a frosted background behind each row or column of icons. The background passes clicks through.
+- **Notification Badges** mirrors available macOS Dock badges every five seconds. Counts over 99 appear as **99+**. A dot indicates a badge without a count.
+- **Auto Dim** fades the bar to 40% of its configured opacity after three seconds away. Move the pointer over an icon to restore the previous opacity.
+- **Lock Position** prevents accidental drags. Clicks and explicit layout commands still work.
+
+Under **This icon**, choose **Custom Icon…** to import an SVG, PNG, JPEG or another supported image. LazyLauncher renders SVG artwork locally, preserves transparency and keeps a PNG copy so you can move the original. Choose **Restore Original Icon** to undo the change. **Separator Before** adds or removes a divider next to this icon in both orientations. **Change App…** assigns a different application. **Remove Widget** removes the shortcut and leaves the application running.
 
 ## Profiles and groups
 
 Profiles maintain separate launcher collections for different activities. Switch profiles from the manager or directly from any widget's contextual menu.
 
-`Group` links the currently ungrouped launchers in their existing visual order without moving them. Dragging one grouped launcher moves the complete arrangement. `Ungroup` separates the launchers while preserving their final coordinates.
+**Layout → Group Icons** aligns the ungrouped icons in a row or column on each display. It keeps the visual order, orientation and separators for that display. Vertical bars leave three points below the green running indicator. Drag any member to move the group. **Ungroup** makes the icons independently movable and keeps their current positions.
 
 ## Privacy and permissions
 
 LazyLauncher does not transmit data. Selected application paths, profile names, display positions, groups, sizes, opacity, and effect preferences remain on the Mac.
 
-Accessibility access allows LazyLauncher to list, restore and raise windows on request. When direct access is unavailable, an already running local Hammerspoon instance with its command-line interface can provide the window picker. Window titles are held in memory only while needed. Ordinary launcher clicks work without this permission.
+LazyLauncher uses native macOS Accessibility for window actions, tab selection and optional Dock badges. Window titles and badge values stay in memory only while needed. Ordinary launcher clicks work without this permission.
 
 See [PRIVACY.md](PRIVACY.md) for the complete policy.
 

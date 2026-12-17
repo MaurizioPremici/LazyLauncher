@@ -163,13 +163,6 @@ final class ApplicationWindowService {
                 report("Blender has not opened a window yet.")
                 return
             }
-            if !AXIsProcessTrusted(), !LauncherApplications.windowOwners(onScreenOnly: true).contains(app.processIdentifier) {
-                Task { @MainActor [weak self] in
-                    let windows = await LauncherWindows.choices(for: url)
-                    guard !app.isTerminated, self?.quitting[url] == nil else { return }
-                    windows?.first(where: \.minimized)?.focus()
-                }
-            }
         }
         restoreFirstWindow(of: app)
         activate(app)

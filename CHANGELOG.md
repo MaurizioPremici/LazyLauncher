@@ -4,6 +4,26 @@ All notable changes to LazyLauncher are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-17
+
+- Leave three points between the green running indicator and the next icon in vertical bars.
+- Align shortcuts when grouping them, preserving the visual order and orientation on each display.
+- Import SVG icons using AppKit and keep a local PNG copy with transparency.
+
+## [0.6.0] - 2026-12-17
+
+- Move a window to another display and toggle Show Desktop from the menu bar or a dedicated shortcut.
+- Customize each profile with Glass Mode, Notification Badges, Auto Dim and Lock Position.
+- Reduce icon size down to 24 pt. The default stays at 48 pt.
+- Import or reset individual icons and add separators to horizontal and vertical bars.
+- Use native macOS Accessibility for window actions and Dock badges. No third-party helper is required.
+- Find Change App and Remove Widget under Customize in each widget menu.
+
+## [0.5.3] - 2026-12-17
+
+- Choose among Chrome tabs and windows with a click. The picker groups tabs by window and marks the active tab.
+- Right-click a full Trash shortcut and choose Empty Trash… to request a confirmed empty through Finder.
+
 ## [0.5.2] - 2026-12-17
 
 - Add or remove the Trash shortcut per profile with Include Trash in the widget menu, menu bar or manager.

@@ -7,6 +7,7 @@ struct ContentView: View {
     @ObservedObject var loginItem: LoginItemController
     @State private var editor: ProfileEditor?
     @State private var showDeleteConfirmation = false
+    @State private var showCustomization = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -52,10 +53,10 @@ struct ContentView: View {
                     .foregroundStyle(.secondary)
             }
             Spacer()
-            Toggle("Include Trash", isOn: Binding(
-                get: { manager.includesTrash },
-                set: { manager.setIncludesTrash($0) }
-            ))
+            Button("Customize", systemImage: "slider.horizontal.3") { showCustomization.toggle() }
+                .popover(isPresented: $showCustomization, arrowEdge: .bottom) {
+                    BarPreferences(manager: manager)
+                }
             Button("Create Launcher…") { manager.createLauncherFromPicker() }
                 .keyboardShortcut(.defaultAction)
                 .accessibilityIdentifier("Create Launcher")
@@ -121,7 +122,7 @@ struct ContentView: View {
                                 if manager.isApplicationRunning(launcher) {
                                     Text("Running").foregroundStyle(.green)
                                 }
-                                if !launcher.isTrash && !FileManager.default.fileExists(atPath: launcher.applicationPath) {
+                                if !launcher.isShortcut && !FileManager.default.fileExists(atPath: launcher.applicationPath) {
                                     Text("Application missing").foregroundStyle(.red)
                                 }
                             }
@@ -129,7 +130,20 @@ struct ContentView: View {
                             .foregroundStyle(.secondary)
                         }
                         Spacer()
-                        if !launcher.isTrash {
+                        Menu {
+                            Button("Custom Icon…") { manager.chooseIcon(launcher.id) }
+                            if manager.customIcon(launcher.id) != nil {
+                                Button("Restore Original Icon") { manager.restoreIcon(launcher.id) }
+                            }
+                            Toggle("Separator Before", isOn: Binding(
+                                get: { manager.hasSeparator(launcher.id) },
+                                set: { _ in manager.toggleSeparator(launcher.id) }
+                            ))
+                        } label: { Image(systemName: "ellipsis.circle") }
+                        .menuStyle(.borderlessButton)
+                        .fixedSize()
+                        .accessibilityLabel("Customize \(launcher.applicationName)")
+                        if !launcher.isShortcut {
                             Button("Reassign…") { manager.reassignLauncher(id: launcher.id) }
                         }
                         Button("Remove", role: .destructive) {
@@ -144,7 +158,11 @@ struct ContentView: View {
 
     private func launcherIcon(_ launcher: LauncherRecord) -> some View {
         let image: NSImage
-        if launcher.isTrash {
+        if let custom = manager.customIcon(launcher.id) {
+            image = custom
+        } else if launcher.isDesktop {
+            image = LauncherArtwork.desktopImage
+        } else if launcher.isTrash {
             image = LauncherArtwork.trashImage
         } else if FileManager.default.fileExists(atPath: launcher.applicationPath) {
             image = NSWorkspace.shared.icon(forFile: launcher.applicationPath)
@@ -260,5 +278,63 @@ private struct ProfileEditorSheet: View {
         }
         if succeeded { dismiss() }
         else { validationError = "Enter a unique, non-empty profile name." }
+    }
+}
+
+private struct BarPreferences: View {
+    @ObservedObject var manager: LauncherManager
+
+    private func setting(_ title: String, symbol: String, hint: String? = nil, isOn: Binding<Bool>) -> some View {
+        Toggle(isOn: isOn) {
+            HStack(spacing: 9) {
+                Image(systemName: symbol)
+                    .frame(width: 18)
+                    .foregroundStyle(isOn.wrappedValue ? Color.accentColor : Color.secondary)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.body)
+                    if let hint {
+                        Text(hint).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                Spacer(minLength: 4)
+            }
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 13) {
+            HStack {
+                Text("Customize").font(.title2.bold()).fixedSize()
+                Spacer()
+                Label(manager.activeProfile.name, systemImage: "person.crop.circle")
+                    .lineLimit(1).foregroundStyle(.secondary)
+            }
+            Divider()
+            ForEach(BarFeature.allCases, id: \.self) { feature in
+                setting(feature.title, symbol: feature.symbol, hint: feature.hint, isOn: Binding(
+                    get: { manager.activeProfile.enabled(feature) },
+                    set: { manager.setFeature(feature, enabled: $0) }
+                ))
+            }
+            if manager.activeProfile.enabled(.badges) && !manager.accessibilityGranted {
+                Button("Enable Accessibility for Dock badges…") {
+                    manager.requestAccessibilityPermission()
+                    manager.openAccessibilitySettings()
+                }
+                .buttonStyle(.link)
+            }
+            Divider()
+            Text("Shortcuts").font(.headline)
+            setting("Show Desktop", symbol: "desktopcomputer", isOn: Binding(
+                get: { manager.includesDesktop }, set: { manager.setIncludesDesktop($0) }
+            ))
+            setting("Trash", symbol: "trash", isOn: Binding(
+                get: { manager.includesTrash }, set: { manager.setIncludesTrash($0) }
+            ))
+        }
+        .toggleStyle(.switch)
+        .controlSize(.small)
+        .frame(width: 266)
+        .padding(18)
     }
 }
