@@ -370,7 +370,21 @@ private final class LauncherIconView: NSView, NSMenuItemValidation {
     }
 
     private func activateOrChooseTab() {
-        onActivate()
+        guard isRunning, let url = applicationURL, let identifier = Bundle(url: url)?.bundleIdentifier,
+              LauncherWindows.supportsTabs(identifier) else {
+            onActivate()
+            return
+        }
+        holdTask = Task { @MainActor [weak self] in
+            let choices = await LauncherWindows.choices(for: url)
+            guard !Task.isCancelled, let self, self.applicationURL == url,
+                  self.window?.isVisible == true else { return }
+            if LauncherWindowChoice.needsPicker(choices) {
+                self.showWindows(choices)
+            } else {
+                self.onActivate()
+            }
+        }
     }
 
     private func showWindows(_ choices: [LauncherWindowChoice]?, closing: Bool = false) {
@@ -654,6 +668,8 @@ private final class LauncherIconView: NSView, NSMenuItemValidation {
         more.addItem(.separator())
         more.addItem(item("New Launcher…", #selector(createNewLauncher), "plus"))
         more.addItem(item("Open Manager", #selector(showManager), "rectangle.grid.2x2"))
+        more.addItem(.separator())
+        more.addItem(item("Quit LazyLauncher", #selector(quitLazyLauncher), "power"))
 
         return menu
     }
@@ -731,6 +747,7 @@ private final class LauncherIconView: NSView, NSMenuItemValidation {
     @objc private func group() { onGroup() }
     @objc private func ungroup() { onUngroup() }
     @objc private func quitApplication() { onQuit() }
+    @objc private func quitLazyLauncher() { NSApp.terminate(nil) }
     @objc private func removeWidget() { onRemove() }
 
     func updateBadge(_ value: String?) {

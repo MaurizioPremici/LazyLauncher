@@ -4,6 +4,11 @@ All notable changes to LazyLauncher are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [0.6.7] - 2026-12-19
+
+- Restore the Chrome window/tab picker on left-click when multiple windows or tabs are open (requires Accessibility permission).
+- Add **Quit LazyLauncher** inside **Options ▸** in the icon context menu for easy access.
+
 ## [0.6.6] - 2026-12-19
 
 - Reorganize the icon context menu: group window actions under **Windows ▸** and collapse secondary icon, layout, profile, bar, and app controls under a single **Options ▸** submenu.
