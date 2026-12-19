@@ -4,6 +4,12 @@ All notable changes to LazyLauncher are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [0.6.6] - 2026-12-19
+
+- Reorganize the icon context menu: group window actions under **Windows ▸** and collapse secondary icon, layout, profile, bar, and app controls under a single **Options ▸** submenu.
+- Reorganize the menu bar menu into clear sections (quick actions, **Profiles ▸**, **Shortcuts ▸**, system settings, quit).
+- Fix Chrome left-click and right-click responsiveness by activating immediately on left-click (tab/window picker remains available via hold or **Windows ▸ Show Windows**) and verifying right-button hold state before opening the hold picker.
+
 ## [0.6.5] - 2026-12-17
 
 - Draw the green running indicators at 80% of each icon's opacity.

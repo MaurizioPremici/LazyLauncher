@@ -131,22 +131,15 @@ struct StatusMenuView: View {
             manager.createLauncherFromPicker()
         }.onAppear { loginItem.refresh() }
 
-        Button("Show Desktop") { DesktopActions.showDesktop() }
-        Toggle("Include Show Desktop", isOn: Binding(
-            get: { manager.includesDesktop },
-            set: { manager.setIncludesDesktop($0) }
-        ))
-
-        Toggle("Include Trash", isOn: Binding(
-            get: { manager.includesTrash },
-            set: { manager.setIncludesTrash($0) }
-        ))
-
-        Button("Show Manager") {
+        Button("Open Manager") {
             ManagerWindowPresenter.shared.register {
                 openWindow(id: "manager")
             }
             ManagerWindowPresenter.shared.show()
+        }
+
+        Button("Show Desktop") {
+            DesktopActions.showDesktop()
         }
 
         Divider()
@@ -165,6 +158,20 @@ struct StatusMenuView: View {
             }
         }
 
+        Menu("Shortcuts") {
+            Toggle("Show Desktop Icon", isOn: Binding(
+                get: { manager.includesDesktop },
+                set: { manager.setIncludesDesktop($0) }
+            ))
+
+            Toggle("Trash Icon", isOn: Binding(
+                get: { manager.includesTrash },
+                set: { manager.setIncludesTrash($0) }
+            ))
+        }
+
+        Divider()
+
         if !manager.accessibilityGranted {
             Button("Enable Accessibility…") {
                 manager.requestAccessibilityPermission()
@@ -172,26 +179,20 @@ struct StatusMenuView: View {
             }
         }
 
-        Divider()
-
-        Button("Find in Finder") {
-            NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
+        if loginItem.needsApproval {
+            Button("Allow in Login Items…") { loginItem.openSettings() }
         }
 
         Toggle(
             "Start at Login",
             isOn: Binding(
-                get: {
-                    loginItem.isEnabled
-                },
-                set: {
-                    loginItem.setEnabled($0)
-                }
+                get: { loginItem.isEnabled },
+                set: { loginItem.setEnabled($0) }
             )
         )
 
-        if loginItem.needsApproval {
-            Button("Allow in Login Items…") { loginItem.openSettings() }
+        Button("Show App in Finder") {
+            NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
         }
 
         Divider()

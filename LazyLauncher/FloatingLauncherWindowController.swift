@@ -370,21 +370,7 @@ private final class LauncherIconView: NSView, NSMenuItemValidation {
     }
 
     private func activateOrChooseTab() {
-        guard isRunning, let url = applicationURL, let identifier = Bundle(url: url)?.bundleIdentifier,
-              LauncherWindows.supportsTabs(identifier) else {
-            onActivate()
-            return
-        }
-        holdTask = Task { @MainActor [weak self] in
-            let choices = await LauncherWindows.choices(for: url)
-            guard !Task.isCancelled, let self, self.applicationURL == url,
-                  self.window?.isVisible == true else { return }
-            if LauncherWindowChoice.needsPicker(choices) {
-                self.showWindows(choices)
-            } else {
-                self.onActivate()
-            }
-        }
+        onActivate()
     }
 
     private func showWindows(_ choices: [LauncherWindowChoice]?, closing: Bool = false) {
@@ -470,12 +456,13 @@ private final class LauncherIconView: NSView, NSMenuItemValidation {
     override func rightMouseDown(with event: NSEvent) {
         cancelInteraction()
         rightInteraction.begin(at: NSEvent.mouseLocation)
+        // Only start a long-press window picker if the user holds the right mouse button.
         guard let url = applicationURL, isRunning || canCreateWindow else { return }
         holdTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(LauncherPointerInteraction.holdDuration))
-            guard !Task.isCancelled, let self, self.rightInteraction.showMenu() else { return }
-            // Claim the hold before the async AX lookup. Releasing during the
-            // lookup must not open the settings on top of the window picker.
+            guard !Task.isCancelled, let self,
+                  NSEvent.pressedMouseButtons & 2 == 2,
+                  self.rightInteraction.showMenu() else { return }
             await self.presentWindowPicker(for: url, fallbackToSettings: true)
             _ = self.rightInteraction.end()
         }
@@ -593,26 +580,39 @@ private final class LauncherIconView: NSView, NSMenuItemValidation {
 
     private func createContextMenu() -> NSMenu {
         let menu = NSMenu()
+
+        // 1. Primary app actions
         let open = item(isDesktop ? displayName : (isRunning ? "Show \(displayName)" : "Open \(displayName)"), #selector(openApplication))
         open.image = imageView.image?.copy() as? NSImage
         open.image?.size = NSSize(width: 24, height: 24)
         menu.addItem(open)
-        if canCreateWindow { menu.addItem(newWindowItem()) }
-        if isRunning && applicationURL != nil {
-            let windows = item("Show Windows", #selector(showOpenWindows), "rectangle.stack")
-            windows.toolTip = "Hold right-click on the icon for quick access"
-            menu.addItem(windows)
-            addDisplayMenu(to: menu)
-            menu.addItem(item("Close Window…", #selector(chooseWindowToClose), "xmark.rectangle"))
+
+        if canCreateWindow {
+            menu.addItem(newWindowItem())
         }
+
+        if isRunning && applicationURL != nil {
+            let windowsMenu = submenu("Windows", symbol: "rectangle.stack", in: menu)
+            let showItem = item("Show Windows", #selector(showOpenWindows), "rectangle.stack")
+            showItem.toolTip = "Hold right-click on the icon for quick access"
+            windowsMenu.addItem(showItem)
+            addDisplayMenu(to: windowsMenu)
+            windowsMenu.addItem(.separator())
+            windowsMenu.addItem(item("Close Window…", #selector(chooseWindowToClose), "xmark.rectangle"))
+        }
+
         if isTrash {
             TrashCommand.shared.addItem(to: menu, for: applicationURL)
         } else if !isDesktop {
             menu.addItem(item("Find in Finder", #selector(findInFinder), "folder"))
-            if canQuit() { menu.addItem(item("Quit \(displayName)", #selector(quitApplication), "power")) }
+            if canQuit() {
+                menu.addItem(item("Quit \(displayName)", #selector(quitApplication), "power"))
+            }
         }
+
         menu.addItem(.separator())
 
+        // 2. Visual appearance (size, opacity, hover effects)
         let appearance = NSMenuItem()
         appearance.view = AppearanceControl(size: launcherSize, opacity: launcherOpacity, effect: effectStyle,
                                             settings: settingsForEffect(effectStyle), image: imageView.image,
@@ -620,11 +620,15 @@ private final class LauncherIconView: NSView, NSMenuItemValidation {
                                             onSize: onSizeChange, onOpacity: onOpacityChange,
                                             onEffect: onEffectStyleChange)
         menu.addItem(appearance)
+
         menu.addItem(.separator())
-        addCustomizationMenu(to: menu)
+
+        // 3. Secondary icon, bar & app options collapsed into a single submenu
+        let more = submenu("Options", symbol: "ellipsis.circle", in: menu)
+        addIconOptionsMenu(to: more)
 
         if isGrouped() || canGroup() {
-            let layout = submenu("Layout", symbol: "rectangle.3.group", in: menu)
+            let layout = submenu("Layout", symbol: "rectangle.3.group", in: more)
             layout.addItem(item("Horizontal", #selector(arrangeHorizontal), "arrow.left.and.right"))
             layout.addItem(item("Vertical", #selector(arrangeVertical), "arrow.up.and.down"))
             layout.addItem(.separator())
@@ -632,9 +636,11 @@ private final class LauncherIconView: NSView, NSMenuItemValidation {
                            : item("Group Icons", #selector(group), "square.stack"))
         }
 
+        more.addItem(.separator())
+
         let allProfiles = profiles()
         let selected = activeProfileID()
-        let profileMenu = submenu("Profiles", symbol: "person.crop.circle", in: menu,
+        let profileMenu = submenu("Profiles", symbol: "person.crop.circle", in: more,
                                   subtitle: allProfiles.first { $0.id == selected }?.name)
         for profile in allProfiles {
             let entry = item(profile.name, #selector(selectProfile(_:)))
@@ -643,22 +649,11 @@ private final class LauncherIconView: NSView, NSMenuItemValidation {
             profileMenu.addItem(entry)
         }
 
-        let settings = submenu("LazyLauncher", symbol: "gearshape", in: menu)
-        settings.addItem(item("Show Manager", #selector(showManager), "rectangle.grid.2x2"))
-        settings.addItem(item("Show Desktop", #selector(showDesktop), "desktopcomputer"))
-        settings.addItem(item("New Launcher…", #selector(createNewLauncher), "plus"))
-        let desktop = item("Include Show Desktop", #selector(toggleDesktop), "macwindow")
-        desktop.state = manager?.includesDesktop == true ? .on : .off
-        settings.addItem(desktop)
-        let trash = item("Include Trash", #selector(toggleTrash), "trash")
-        trash.state = LauncherManager.shared.includesTrash ? .on : .off
-        settings.addItem(trash)
-        settings.addItem(.separator())
-        let login = LoginItemController.shared
-        login.refresh()
-        let start = item("Start at Login", #selector(toggleLogin), "power")
-        start.state = login.needsApproval ? .mixed : (login.isEnabled ? .on : .off)
-        settings.addItem(start)
+        addBarOptionsMenu(to: more)
+
+        more.addItem(.separator())
+        more.addItem(item("New Launcher…", #selector(createNewLauncher), "plus"))
+        more.addItem(item("Open Manager", #selector(showManager), "rectangle.grid.2x2"))
 
         return menu
     }
@@ -872,19 +867,9 @@ private final class LauncherIconView: NSView, NSMenuItemValidation {
 }
 
 private extension LauncherIconView {
-    func addCustomizationMenu(to menu: NSMenu) {
-        let options = submenu("Customize", symbol: "slider.horizontal.3", in: menu)
+    func addIconOptionsMenu(to menu: NSMenu) {
+        let options = submenu("Icon Options", symbol: "app.badge", in: menu)
         if let manager, let recordID {
-            options.addItem(.sectionHeader(title: "This profile"))
-            for feature in BarFeature.allCases {
-                let setting = item(feature.title, #selector(toggleFeature(_:)), feature.symbol)
-                setting.representedObject = feature.rawValue
-                setting.state = manager.activeProfile.enabled(feature) ? .on : .off
-                setting.toolTip = feature.hint
-                options.addItem(setting)
-            }
-            options.addItem(.separator())
-            options.addItem(.sectionHeader(title: "This icon"))
             options.addItem(item("Custom Icon…", #selector(changeIcon), "photo"))
             if customIcon != nil {
                 options.addItem(item("Restore Original Icon", #selector(restoreIcon), "arrow.counterclockwise"))
@@ -897,7 +882,35 @@ private extension LauncherIconView {
         if !isTrash && !isDesktop {
             options.addItem(item("Change App…", #selector(reassignApplication), "arrow.triangle.2.circlepath"))
         }
-        options.addItem(item("Remove Widget", #selector(removeWidget), "trash"))
+        options.addItem(item("Remove Icon", #selector(removeWidget), "trash"))
+    }
+
+    func addBarOptionsMenu(to menu: NSMenu) {
+        let settings = submenu("Bar Options", symbol: "slider.horizontal.3", in: menu)
+        if let manager {
+            settings.addItem(.sectionHeader(title: "Active Profile"))
+            for feature in BarFeature.allCases {
+                let setting = item(feature.title, #selector(toggleFeature(_:)), feature.symbol)
+                setting.representedObject = feature.rawValue
+                setting.state = manager.activeProfile.enabled(feature) ? .on : .off
+                setting.toolTip = feature.hint
+                settings.addItem(setting)
+            }
+            settings.addItem(.separator())
+        }
+        settings.addItem(.sectionHeader(title: "Shortcuts"))
+        let desktop = item("Show Desktop Icon", #selector(toggleDesktop), "desktopcomputer")
+        desktop.state = manager?.includesDesktop == true ? .on : .off
+        settings.addItem(desktop)
+        let trash = item("Trash Icon", #selector(toggleTrash), "trash")
+        trash.state = LauncherManager.shared.includesTrash ? .on : .off
+        settings.addItem(trash)
+        settings.addItem(.separator())
+        let login = LoginItemController.shared
+        login.refresh()
+        let start = item("Start at Login", #selector(toggleLogin), "power")
+        start.state = login.needsApproval ? .mixed : (login.isEnabled ? .on : .off)
+        settings.addItem(start)
     }
 
     @objc func toggleFeature(_ sender: NSMenuItem) {
