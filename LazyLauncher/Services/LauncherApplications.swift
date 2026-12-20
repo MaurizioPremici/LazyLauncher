@@ -50,9 +50,26 @@ enum LauncherApplications {
     static func running(at url: URL, identifier: String? = nil) -> [NSRunningApplication] {
         guard let id = identifier ?? Bundle(url: url)?.bundleIdentifier else { return [] }
         let matches = registered(at: url, identifier: id)
-        guard id == blender, !matches.isEmpty else { return matches }
-        let owners = windowOwners()
-        return matches.filter { owners.contains($0.processIdentifier) }
+        if !matches.isEmpty {
+            guard id == blender else { return matches }
+            let owners = windowOwners()
+            return matches.filter { owners.contains($0.processIdentifier) }
+        }
+        // Fallback for wrapper/setup bundles (e.g. com.nousresearch.hermes.setup -> com.nousresearch.hermes)
+        for suffix in [".setup", ".launcher", ".updater"] where id.hasSuffix(suffix) {
+            let baseID = String(id.dropLast(suffix.count))
+            let baseMatches = NSRunningApplication.runningApplications(withBundleIdentifier: baseID).filter { !$0.isTerminated }
+            if !baseMatches.isEmpty { return baseMatches }
+        }
+        // Fallback for apps relocated/spawned from an inner release bundle with the same .app name
+        let appFileName = url.lastPathComponent
+        guard !appFileName.isEmpty, id != blender else { return [] }
+        return NSWorkspace.shared.runningApplications.filter {
+            guard !$0.isTerminated,
+                  $0.activationPolicy == .regular,
+                  let bURL = $0.bundleURL else { return false }
+            return bURL.lastPathComponent.caseInsensitiveCompare(appFileName) == .orderedSame
+        }
     }
 
     static func registered(at url: URL, identifier: String) -> [NSRunningApplication] {

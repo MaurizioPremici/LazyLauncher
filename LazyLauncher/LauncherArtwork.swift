@@ -32,6 +32,44 @@ enum LauncherArtwork {
         }
     }
 
+    static var arcadeImage: NSImage {
+        NSImage(size: NSSize(width: 128, height: 128), flipped: true) { rect in
+            let mask = NSBezierPath(roundedRect: rect.insetBy(dx: 2, dy: 2), xRadius: 28, yRadius: 28)
+            NSColor(srgbRed: 0.05, green: 0.06, blue: 0.09, alpha: 1).setFill()
+            mask.fill()
+            NSColor(srgbRed: 0.96, green: 0.17, blue: 0.92, alpha: 0.55).setStroke()
+            mask.lineWidth = 3
+            mask.stroke()
+
+            let sprite: [String] = [
+                "..#.....#..",
+                "...#...#...",
+                "..#######..",
+                ".##.###.##.",
+                "###########",
+                "#.#######.#",
+                "#.#.....#.#",
+                "...##.##..."
+            ]
+            let p: CGFloat = 8
+            let ox = (rect.width - CGFloat(sprite[0].count) * p) / 2
+            let oy = (rect.height - CGFloat(sprite.count) * p) / 2 - 4
+            for (r, line) in sprite.enumerated() {
+                for (c, ch) in line.enumerated() where ch == "#" {
+                    let color: NSColor = r < 2 ? NSColor(srgbRed: 0.96, green: 0.17, blue: 0.92, alpha: 1)
+                        : (r < 5 ? NSColor(srgbRed: 0.15, green: 0.93, blue: 0.98, alpha: 1)
+                        : NSColor(srgbRed: 0.98, green: 0.94, blue: 0.17, alpha: 1))
+                    color.setFill()
+                    NSBezierPath(rect: NSRect(x: ox + CGFloat(c) * p, y: oy + CGFloat(r) * p, width: p, height: p)).fill()
+                }
+            }
+            NSColor(srgbRed: 0.18, green: 0.98, blue: 0.22, alpha: 1).setFill()
+            NSBezierPath(rect: NSRect(x: 42, y: 98, width: 44, height: 10)).fill()
+            NSBezierPath(rect: NSRect(x: 59, y: 90, width: 10, height: 8)).fill()
+            return true
+        }
+    }
+
     static var trashIsFull: Bool { containsItems(at: LauncherRecord.trashURL) }
 
     static func containsItems(at directory: URL) -> Bool {
@@ -51,6 +89,7 @@ enum LauncherArtwork {
     // border of about 10% per side, but the amount varies between apps.
     static func image(for url: URL) -> NSImage {
         if url == LauncherRecord.desktopURL { return desktopImage }
+        if url == LauncherRecord.arcadeURL { return arcadeImage }
         let original = url == LauncherRecord.trashURL ? trashImage : NSWorkspace.shared.icon(forFile: url.path)
         var rect = CGRect(x: 0, y: 0, width: 256, height: 256)
         guard let source = original.cgImage(forProposedRect: &rect, context: nil, hints: nil),

@@ -1,0 +1,13 @@
+{
+  "images": [
+    {
+      "filename": "gz_error.png",
+      "idiom": "universal",
+      "scale": "1x"
+    }
+  ],
+  "info": {
+    "author": "xcode",
+    "version": 1
+  }
+}

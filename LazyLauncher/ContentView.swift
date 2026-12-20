@@ -10,16 +10,15 @@ struct ContentView: View {
     @State private var showCustomization = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 10) {
             header
-            Divider()
             profileBar
             launcherList
-            Divider()
             settings
         }
-        .padding(22)
-        .frame(minWidth: 640, minHeight: 480)
+        .padding(14)
+        .frame(minWidth: 460, minHeight: 330)
+        .controlSize(.small)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             loginItem.refresh()
         }
@@ -46,26 +45,23 @@ struct ContentView: View {
     }
 
     private var header: some View {
-        HStack {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("LazyLauncher").font(.largeTitle.bold())
-                Text("Floating shortcuts for your most-used applications.")
-                    .foregroundStyle(.secondary)
-            }
+        HStack(spacing: 8) {
+            Text("betterDock").font(.headline.bold())
             Spacer()
-            Button("Customize", systemImage: "slider.horizontal.3") { showCustomization.toggle() }
-                .popover(isPresented: $showCustomization, arrowEdge: .bottom) {
-                    BarPreferences(manager: manager)
-                }
-            Button("Create Launcher…") { manager.createLauncherFromPicker() }
+            Button { showCustomization.toggle() } label: {
+                Label("Customize", systemImage: "slider.horizontal.3")
+            }
+            .popover(isPresented: $showCustomization, arrowEdge: .bottom) {
+                BarPreferences(manager: manager)
+            }
+            Button("New…") { manager.createLauncherFromPicker() }
                 .keyboardShortcut(.defaultAction)
                 .accessibilityIdentifier("Create Launcher")
         }
     }
 
     private var profileBar: some View {
-        HStack(spacing: 10) {
-            Text("Profile").font(.headline)
+        HStack(spacing: 6) {
             Picker(
                 "Profile",
                 selection: Binding(
@@ -76,25 +72,24 @@ struct ContentView: View {
                 ForEach(manager.profiles) { Text($0.name).tag($0.id) }
             }
             .labelsHidden()
-            .frame(width: 190)
+            .frame(maxWidth: 165)
             .accessibilityIdentifier("Active Profile")
 
-            Button {
-                editor = .create
-            } label: {
-                Label("Add Profile", systemImage: "plus")
-            }
-            .accessibilityIdentifier("Add Profile")
+            Button { editor = .create } label: { Image(systemName: "plus") }
+                .help("Add Profile")
+                .accessibilityIdentifier("Add Profile")
 
-            Button("Rename…") {
-                editor = .rename(manager.activeProfile)
-            }
+            Button { editor = .rename(manager.activeProfile) } label: { Image(systemName: "pencil") }
+                .help("Rename Profile")
 
-            Button("Delete…", role: .destructive) {
-                showDeleteConfirmation = true
-            }
-            .disabled(manager.activeProfile.isDefault)
+            Button(role: .destructive) { showDeleteConfirmation = true } label: { Image(systemName: "trash") }
+                .disabled(manager.activeProfile.isDefault)
+                .help("Delete Profile")
+
             Spacer()
+            Text("\(manager.launchers.count) items")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
         }
     }
 
@@ -102,32 +97,33 @@ struct ContentView: View {
     private var launcherList: some View {
         if manager.launchers.isEmpty {
             ContentUnavailableView(
-                "No Launchers in \(manager.activeProfile.name)",
+                "No Launchers",
                 systemImage: "app.dashed",
-                description: Text("Choose an application to create a floating launcher.")
+                description: Text("Add an app to \(manager.activeProfile.name).")
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             List {
                 ForEach(manager.launchers) { launcher in
-                    HStack(spacing: 12) {
+                    HStack(spacing: 8) {
                         launcherIcon(launcher)
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(launcher.applicationName).font(.headline)
-                            HStack(spacing: 8) {
-                                Text(launcher.size.title)
-                                if launcher.groupID != nil {
-                                    Label("Grouped", systemImage: "rectangle.3.group")
-                                }
-                                if manager.isApplicationRunning(launcher) {
-                                    Text("Running").foregroundStyle(.green)
-                                }
-                                if !launcher.isShortcut && !FileManager.default.fileExists(atPath: launcher.applicationPath) {
-                                    Text("Application missing").foregroundStyle(.red)
-                                }
+                            .frame(width: 22, height: 22)
+                        HStack(spacing: 5) {
+                            Text(launcher.applicationName)
+                                .font(.system(size: 12.5, weight: .medium))
+                                .lineLimit(1)
+                            if manager.isApplicationRunning(launcher) {
+                                Circle()
+                                    .fill(Color.green)
+                                    .frame(width: 6, height: 6)
+                                    .help("Running")
                             }
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                            if !launcher.isShortcut && !FileManager.default.fileExists(atPath: launcher.applicationPath) {
+                                Image(systemName: "exclamationmark.triangle.fill")
+                                    .font(.caption2)
+                                    .foregroundStyle(.red)
+                                    .help("Application missing")
+                            }
                         }
                         Spacer()
                         Menu {
@@ -139,20 +135,29 @@ struct ContentView: View {
                                 get: { manager.hasSeparator(launcher.id) },
                                 set: { _ in manager.toggleSeparator(launcher.id) }
                             ))
+                            if !launcher.isShortcut {
+                                Divider()
+                                Button("Reassign…") { manager.reassignLauncher(id: launcher.id) }
+                            }
                         } label: { Image(systemName: "ellipsis.circle") }
                         .menuStyle(.borderlessButton)
                         .fixedSize()
                         .accessibilityLabel("Customize \(launcher.applicationName)")
-                        if !launcher.isShortcut {
-                            Button("Reassign…") { manager.reassignLauncher(id: launcher.id) }
-                        }
-                        Button("Remove", role: .destructive) {
+
+                        Button(role: .destructive) {
                             manager.removeLauncher(id: launcher.id)
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 10, weight: .semibold))
                         }
+                        .buttonStyle(.borderless)
+                        .foregroundStyle(.secondary)
+                        .help("Remove")
                     }
-                    .padding(.vertical, 4)
+                    .padding(.vertical, 1)
                 }
             }
+            .listStyle(.inset)
         }
     }
 
@@ -179,8 +184,8 @@ struct ContentView: View {
     }
 
     private var settings: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 10) {
                 Toggle(
                     "Start at Login",
                     isOn: Binding(
@@ -188,12 +193,14 @@ struct ContentView: View {
                         set: { loginItem.setEnabled($0) }
                     )
                 )
+                .font(.caption)
                 if loginItem.needsApproval {
-                    Button("Allow in Login Items…") { loginItem.openSettings() }
+                    Button("Allow…") { loginItem.openSettings() }
                 }
                 Spacer()
                 if manager.accessibilityGranted {
-                    Label("Accessibility enabled", systemImage: "checkmark.shield")
+                    Label("Accessibility", systemImage: "checkmark.shield.fill")
+                        .font(.caption)
                         .foregroundStyle(.green)
                 } else {
                     Button("Enable Accessibility…") {
@@ -203,11 +210,8 @@ struct ContentView: View {
                 }
             }
             if let error = loginItem.errorMessage ?? manager.persistenceError ?? manager.actionError {
-                Text(error).font(.caption).foregroundStyle(.red)
+                Text(error).font(.caption2).foregroundStyle(.red)
             }
-            Text("LazyLauncher works locally. No analytics or user data leave this Mac.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
         }
     }
 }

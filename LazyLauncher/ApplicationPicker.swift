@@ -33,4 +33,22 @@ enum ApplicationPicker {
 
         return panel.url
     }
+
+    @MainActor
+    static func chooseFolderOrScript() -> URL? {
+        let panel = NSOpenPanel()
+        panel.title = "Choose Folder or Script"
+        panel.message = "Select a folder or script (.sh, .zsh, .command, .py, .scpt) to pin on betterDock."
+        panel.prompt = "Pin"
+        panel.directoryURL = FileManager.default.homeDirectoryForCurrentUser
+        panel.allowedContentTypes = [.folder, .shellScript, .pythonScript, .appleScript, .data]
+        panel.allowsMultipleSelection = false
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = false
+        panel.resolvesAliases = true
+
+        guard panel.runModal() == .OK else { return nil }
+        return panel.url
+    }
 }

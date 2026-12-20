@@ -209,7 +209,22 @@ struct LauncherRecord: Codable, Identifiable, Equatable {
     static let desktopPath = "lazylauncher://desktop"
     static let desktopURL = URL(string: desktopPath)!
     var isDesktop: Bool { applicationPath == Self.desktopPath }
-    var isShortcut: Bool { isTrash || isDesktop }
+    static let arcadePath = "lazylauncher://arcade"
+    static let arcadeURL = URL(string: arcadePath)!
+    var isArcade: Bool { applicationPath == Self.arcadePath }
+    var isShortcut: Bool { isTrash || isDesktop || isArcade }
+    var isFolder: Bool {
+        guard !isShortcut else { return false }
+        var isDir: ObjCBool = false
+        let exists = FileManager.default.fileExists(atPath: applicationPath, isDirectory: &isDir)
+        return exists && isDir.boolValue && !applicationPath.lowercased().hasSuffix(".app")
+    }
+    var isScript: Bool {
+        guard !isShortcut, !isFolder else { return false }
+        let ext = URL(fileURLWithPath: applicationPath).pathExtension.lowercased()
+        return ["sh", "zsh", "bash", "command", "py", "scpt"].contains(ext)
+    }
+    var isCustomTarget: Bool { isFolder || isScript }
     var separatorBefore: Bool?
     var hasSeparator: Bool { separatorBefore == true }
 
@@ -291,11 +306,13 @@ struct LauncherRecord: Codable, Identifiable, Equatable {
 
     var applicationURL: URL {
         if isDesktop { return Self.desktopURL }
+        if isArcade { return Self.arcadeURL }
         return isTrash ? Self.trashURL : URL(fileURLWithPath: applicationPath)
     }
 
     var applicationName: String {
         if isDesktop { return "Show Desktop" }
+        if isArcade { return "Arcade Games" }
         return isTrash ? "Trash" : applicationURL.deletingPathExtension().lastPathComponent
     }
 }
@@ -346,6 +363,10 @@ struct LauncherConfiguration: Codable, Equatable {
         launchers.first { $0.profileID == activeProfileID && $0.isDesktop }
     }
 
+    var arcadeLauncher: LauncherRecord? {
+        launchers.first { $0.profileID == activeProfileID && $0.isArcade }
+    }
+
     mutating func setFeature(_ feature: BarFeature, enabled: Bool) {
         guard let index = profiles.firstIndex(where: { $0.id == activeProfileID }) else { return }
         if feature == .runningIndicators {
@@ -365,6 +386,11 @@ struct LauncherConfiguration: Codable, Equatable {
     mutating func addDesktop() -> LauncherRecord? {
         guard desktopLauncher == nil else { return nil }
         return addShortcut(path: LauncherRecord.desktopPath)
+    }
+
+    mutating func addArcade() -> LauncherRecord? {
+        guard arcadeLauncher == nil else { return nil }
+        return addShortcut(path: LauncherRecord.arcadePath)
     }
 
     private mutating func addShortcut(path: String) -> LauncherRecord {

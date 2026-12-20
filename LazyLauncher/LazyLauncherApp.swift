@@ -18,7 +18,7 @@ struct LazyLauncherApp: App {
 
     var body: some Scene {
         WindowGroup(
-            "LazyLauncher",
+            "betterDock",
             id: "manager"
         ) {
             ContentView(
@@ -29,7 +29,7 @@ struct LazyLauncherApp: App {
         .defaultSize(width: 620, height: 460)
 
         MenuBarExtra(
-            "LazyLauncher",
+            "betterDock",
             systemImage: "square.grid.2x2"
         ) {
             StatusMenuView(
@@ -104,7 +104,7 @@ final class ManagerWindowPresenter {
     func show() {
         NSApp.activate(ignoringOtherApps: true)
         if let window = NSApp.windows.first(where: {
-            $0.title == "LazyLauncher" && !($0 is NSPanel)
+            $0.title == "betterDock" && !($0 is NSPanel)
         }) {
             window.makeKeyAndOrderFront(nil)
             return
@@ -112,7 +112,7 @@ final class ManagerWindowPresenter {
         openWindowAction?()
         DispatchQueue.main.async {
             NSApp.windows.first(where: {
-                $0.title == "LazyLauncher" && !($0 is NSPanel)
+                $0.title == "betterDock" && !($0 is NSPanel)
             })?.makeKeyAndOrderFront(nil)
         }
     }
@@ -131,6 +131,10 @@ struct StatusMenuView: View {
             manager.createLauncherFromPicker()
         }.onAppear { loginItem.refresh() }
 
+        Button("Add Folder / Script…") {
+            manager.createFolderOrScriptLauncher()
+        }
+
         Button("Open Manager") {
             ManagerWindowPresenter.shared.register {
                 openWindow(id: "manager")
@@ -140,6 +144,10 @@ struct StatusMenuView: View {
 
         Button("Show Desktop") {
             DesktopActions.showDesktop()
+        }
+
+        Button("Arcade Games") {
+            ArcadeWindowController.shared.toggle()
         }
 
         Divider()
@@ -167,6 +175,11 @@ struct StatusMenuView: View {
             Toggle("Trash Icon", isOn: Binding(
                 get: { manager.includesTrash },
                 set: { manager.setIncludesTrash($0) }
+            ))
+
+            Toggle("Arcade Games Icon", isOn: Binding(
+                get: { manager.includesArcade },
+                set: { manager.setIncludesArcade($0) }
             ))
         }
 
@@ -197,7 +210,7 @@ struct StatusMenuView: View {
 
         Divider()
 
-        Button("Quit LazyLauncher") {
+        Button("Quit betterDock") {
             NSApp.terminate(nil)
         }
     }
@@ -270,7 +283,7 @@ private final class SingleInstanceLock {
             )
 
             let directory = applicationSupport.appendingPathComponent(
-                "LazyLauncher",
+                "betterDock",
                 isDirectory: true
             )
 
@@ -309,7 +322,7 @@ private final class SingleInstanceLock {
             )
         } catch {
             NSLog(
-                "Unable to create the LazyLauncher instance lock: %@",
+                "Unable to create the betterDock instance lock: %@",
                 error.localizedDescription
             )
 

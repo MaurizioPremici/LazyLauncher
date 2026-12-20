@@ -117,10 +117,113 @@ enum LauncherWindows {
         guard !apps.isEmpty else { return [] }
         let pids = apps.map(\.processIdentifier)
         let showTabs = includeTabs && supportsTabs(identifier)
-        guard AXIsProcessTrusted() else { return nil }
+        if !AXIsProcessTrusted() {
+            if supportsTabs(identifier) {
+                return chromeAppleScriptChoices(identifier: identifier)
+            }
+            return nil
+        }
         return await Task.detached(priority: .userInitiated) {
-            pids.flatMap { nativeChoices(pid: $0, bundle: identifier, includeTabs: showTabs) }
+            let axChoices = pids.flatMap { nativeChoices(pid: $0, bundle: identifier, includeTabs: showTabs) }
+            if axChoices.isEmpty && supportsTabs(identifier) {
+                return chromeAppleScriptChoices(identifier: identifier) ?? []
+            }
+            return axChoices
         }.value
+    }
+
+    /// Synchronous quick lookup of open window titles for the right-click context menu.
+    @MainActor
+    static func quickContextWindows(for url: URL) -> [LauncherWindowChoice] {
+        guard let identifier = Bundle(url: url)?.bundleIdentifier else { return [] }
+        let apps = LauncherApplications.running(at: url, identifier: identifier)
+        guard !apps.isEmpty else { return [] }
+        if AXIsProcessTrusted() {
+            let choices = apps.flatMap { nativeChoices(pid: $0.processIdentifier, bundle: identifier, includeTabs: false) }
+            if !choices.isEmpty { return choices }
+        }
+        if supportsTabs(identifier) {
+            return chromeAppleScriptChoices(identifier: identifier) ?? []
+        }
+        return []
+    }
+
+    private static func chromeAppName(for identifier: String) -> String {
+        switch identifier {
+        case "com.google.Chrome.beta": return "Google Chrome Beta"
+        case "com.google.Chrome.canary": return "Google Chrome Canary"
+        default: return "Google Chrome"
+        }
+    }
+
+    private static func chromeAppleScriptChoices(identifier: String) -> [LauncherWindowChoice]? {
+        let appName = chromeAppName(for: identifier)
+        let script = """
+            tell application "\(appName)"
+                if not running then return ""
+                set out to ""
+                set idx to 1
+                repeat with w in windows
+                    set t to ""
+                    try
+                        set t to title of w
+                    end try
+                    set m to "0"
+                    try
+                        if minimized of w then set m to "1"
+                    end try
+                    set out to out & idx & "\t" & m & "\t" & t & linefeed
+                    set idx to idx + 1
+                end repeat
+                return out
+            end tell
+            """
+        guard let output = runOSAScript(script) else { return nil }
+        var result: [LauncherWindowChoice] = []
+        for line in output.split(separator: "\n") {
+            let parts = line.split(separator: "\t", maxSplits: 2, omittingEmptySubsequences: false)
+            guard parts.count >= 3, let winIndex = Int(parts[0]) else { continue }
+            let minimized = parts[1] == "1"
+            let title = String(parts[2]).trimmingCharacters(in: .whitespacesAndNewlines)
+            var choice = LauncherWindowChoice(title: title, minimized: minimized) {
+                let focusScript = """
+                    tell application "\(appName)"
+                        try
+                            set minimized of window \(winIndex) to false
+                        end try
+                        try
+                            set index of window \(winIndex) to 1
+                        end try
+                        activate
+                    end tell
+                    """
+                DispatchQueue.global(qos: .userInitiated).async { _ = runOSAScript(focusScript) }
+            }
+            choice.close = {
+                let closeScript = "tell application \"\(appName)\" to try\nclose window \(winIndex)\nend try"
+                DispatchQueue.global(qos: .userInitiated).async { _ = runOSAScript(closeScript) }
+            }
+            result.append(choice)
+        }
+        return result
+    }
+
+    private static func runOSAScript(_ source: String) -> String? {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+        process.arguments = ["-e", source]
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = Pipe()
+        do {
+            try process.run()
+            process.waitUntilExit()
+            guard process.terminationStatus == 0 else { return nil }
+            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            return String(data: data, encoding: .utf8)
+        } catch {
+            return nil
+        }
     }
 
     private static func attribute(_ name: String, on element: AXUIElement) -> AnyObject? {

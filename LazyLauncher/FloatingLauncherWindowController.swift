@@ -169,6 +169,7 @@ private final class LauncherIconView: NSView, NSMenuItemValidation {
     private var applicationURL: URL?
     private var isTrash: Bool { applicationURL == LauncherRecord.trashURL }
     private var isDesktop: Bool { applicationURL == LauncherRecord.desktopURL }
+    private var isArcade: Bool { applicationURL == LauncherRecord.arcadeURL }
     private var displayName: String
     private var launcherSize: LauncherSize
     private var launcherOpacity: Double
@@ -292,9 +293,69 @@ private final class LauncherIconView: NSView, NSMenuItemValidation {
         addSubview(runningIndicator)
         badge.isHidden = true
         addSubview(badge)
+        registerForDraggedTypes([.fileURL])
         updateIcon()
         updateIndicatorLayout()
         updateRunningState(isRunning)
+    }
+
+    // MARK: - Drag & Drop Files onto Icon
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        guard !isDesktop, sender.draggingPasteboard.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) else {
+            return []
+        }
+        layer?.borderWidth = 2
+        layer?.borderColor = NSColor.white.withAlphaComponent(0.75).cgColor
+        layer?.cornerRadius = 12
+        return isTrash ? .move : .copy
+    }
+
+    override func draggingExited(_ sender: NSDraggingInfo?) {
+        layer?.borderWidth = 0
+        layer?.borderColor = nil
+    }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        layer?.borderWidth = 0
+        layer?.borderColor = nil
+        guard let urls = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
+              !urls.isEmpty else { return false }
+
+        if isTrash {
+            NSWorkspace.shared.recycle(urls) { _, error in
+                if error != nil { NSSound.beep() }
+            }
+            return true
+        }
+
+        guard let target = applicationURL else { return false }
+        var isDir: ObjCBool = false
+        let exists = FileManager.default.fileExists(atPath: target.path, isDirectory: &isDir)
+        let isFolderTarget = exists && isDir.boolValue && !target.path.lowercased().hasSuffix(".app")
+
+        if isFolderTarget {
+            for fileURL in urls {
+                let dest = target.appendingPathComponent(fileURL.lastPathComponent)
+                guard !FileManager.default.fileExists(atPath: dest.path) else {
+                    NSSound.beep()
+                    continue
+                }
+                do {
+                    try FileManager.default.moveItem(at: fileURL, to: dest)
+                } catch {
+                    NSSound.beep()
+                }
+            }
+            return true
+        }
+
+        let config = NSWorkspace.OpenConfiguration()
+        config.activates = true
+        NSWorkspace.shared.open(urls, withApplicationAt: target, configuration: config) { _, error in
+            if error != nil { NSSound.beep() }
+        }
+        return true
     }
 
     required init?(coder: NSCoder) {
@@ -370,6 +431,10 @@ private final class LauncherIconView: NSView, NSMenuItemValidation {
     }
 
     private func activateOrChooseTab() {
+        if isArcade {
+            ArcadeWindowController.shared.toggle(near: window?.frame)
+            return
+        }
         guard isRunning, let url = applicationURL, let identifier = Bundle(url: url)?.bundleIdentifier,
               LauncherWindows.supportsTabs(identifier) else {
             onActivate()
@@ -606,8 +671,22 @@ private final class LauncherIconView: NSView, NSMenuItemValidation {
         }
 
         if isRunning && applicationURL != nil {
+            if let url = applicationURL {
+                let quickWindows = LauncherWindows.quickContextWindows(for: url)
+                if !quickWindows.isEmpty {
+                    menu.addItem(.separator())
+                    let labels = LauncherWindowChoice.labels(for: quickWindows.map(\.title))
+                    for (choice, label) in zip(quickWindows, labels) {
+                        let row = item(label, #selector(focusWindow(_:)), choice.minimized ? "minus.rectangle" : "macwindow")
+                        row.representedObject = choice
+                        row.toolTip = choice.title
+                        menu.addItem(row)
+                    }
+                    menu.addItem(.separator())
+                }
+            }
             let windowsMenu = submenu("Windows", symbol: "rectangle.stack", in: menu)
-            let showItem = item("Show Windows", #selector(showOpenWindows), "rectangle.stack")
+            let showItem = item("Show Windows & Tabs", #selector(showOpenWindows), "rectangle.stack")
             showItem.toolTip = "Hold right-click on the icon for quick access"
             windowsMenu.addItem(showItem)
             addDisplayMenu(to: windowsMenu)
@@ -618,6 +697,7 @@ private final class LauncherIconView: NSView, NSMenuItemValidation {
         if isTrash {
             TrashCommand.shared.addItem(to: menu, for: applicationURL)
         } else if !isDesktop {
+            addAudioMenu(to: menu)
             menu.addItem(item("Find in Finder", #selector(findInFinder), "folder"))
             if canQuit() {
                 menu.addItem(item("Quit \(displayName)", #selector(quitApplication), "power"))
@@ -667,9 +747,11 @@ private final class LauncherIconView: NSView, NSMenuItemValidation {
 
         more.addItem(.separator())
         more.addItem(item("New Launcher…", #selector(createNewLauncher), "plus"))
+        more.addItem(item("Add Folder / Script…", #selector(addFolderOrScript), "folder.badge.plus"))
         more.addItem(item("Open Manager", #selector(showManager), "rectangle.grid.2x2"))
         more.addItem(.separator())
-        more.addItem(item("Quit LazyLauncher", #selector(quitLazyLauncher), "power"))
+        more.addItem(item("Arcade Games", #selector(playArcadeGames), "gamecontroller.fill"))
+        more.addItem(item("Quit betterDock", #selector(quitLazyLauncher), "power"))
 
         return menu
     }
@@ -748,7 +830,44 @@ private final class LauncherIconView: NSView, NSMenuItemValidation {
     @objc private func ungroup() { onUngroup() }
     @objc private func quitApplication() { onQuit() }
     @objc private func quitLazyLauncher() { NSApp.terminate(nil) }
+    @objc private func addFolderOrScript() {
+        DispatchQueue.main.async {
+            NSApp.activate(ignoringOtherApps: true)
+            LauncherManager.shared.createFolderOrScriptLauncher()
+        }
+    }
+    @objc private func playArcadeGames() {
+        ArcadeWindowController.shared.toggle(near: window?.frame)
+    }
+    @objc private func toggleArcade() {
+        guard let manager else { return }
+        manager.setIncludesArcade(!manager.includesArcade)
+    }
+    @objc private func toggleAppAudioMute() {
+        let bundleID = applicationURL.flatMap { Bundle(url: $0)?.bundleIdentifier }
+        AudioControlService.toggleAppMute(bundleID: bundleID)
+    }
+    @objc private func toggleSystemAudioMute() { AudioControlService.toggleSystemMute() }
+    @objc private func setSystemVolumePreset(_ sender: NSMenuItem) {
+        AudioControlService.setSystemVolume(sender.tag)
+    }
     @objc private func removeWidget() { onRemove() }
+
+    private func addAudioMenu(to menu: NSMenu) {
+        let bundleID = applicationURL.flatMap { Bundle(url: $0)?.bundleIdentifier }
+        let audio = submenu("Audio", symbol: "speaker.wave.2", in: menu)
+        if AudioControlService.supportsDirectAppMute(bundleID: bundleID) {
+            audio.addItem(item(AudioControlService.appMuteTitle(for: bundleID), #selector(toggleAppAudioMute), "speaker.slash"))
+            audio.addItem(.separator())
+        }
+        audio.addItem(.sectionHeader(title: "System Volume"))
+        audio.addItem(item("Mute / Unmute System", #selector(toggleSystemAudioMute), "speaker.slash.fill"))
+        for level in [25, 50, 75, 100] {
+            let preset = item("\(level)%", #selector(setSystemVolumePreset(_:)), level == 100 ? "speaker.wave.3" : "speaker.wave.2")
+            preset.tag = level
+            audio.addItem(preset)
+        }
+    }
 
     func updateBadge(_ value: String?) {
         badge.setValue(value, side: launcherSize.panelSide)
@@ -922,6 +1041,9 @@ private extension LauncherIconView {
         let trash = item("Trash Icon", #selector(toggleTrash), "trash")
         trash.state = LauncherManager.shared.includesTrash ? .on : .off
         settings.addItem(trash)
+        let arcade = item("Arcade Games Icon", #selector(toggleArcade), "gamecontroller")
+        arcade.state = manager?.includesArcade == true ? .on : .off
+        settings.addItem(arcade)
         settings.addItem(.separator())
         let login = LoginItemController.shared
         login.refresh()

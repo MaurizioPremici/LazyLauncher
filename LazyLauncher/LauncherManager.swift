@@ -30,6 +30,40 @@ final class LauncherManager: ObservableObject {
     private var trashWasFull = false
     var includesTrash: Bool { configuration.trashLauncher != nil }
     var includesDesktop: Bool { configuration.desktopLauncher != nil }
+    var includesArcade: Bool { configuration.arcadeLauncher != nil }
+
+    func setIncludesArcade(_ include: Bool) {
+        guard include != includesArcade else { return }
+        if include, let record = configuration.addArcade() {
+            createWindows(for: record)
+            persistControllerPositions(for: [record.id])
+            save()
+        } else if let record = configuration.arcadeLauncher {
+            removeLauncherImmediately(id: record.id)
+        }
+    }
+
+    private func seedDefaultArcadeIconIfNeeded() {
+        let key = "LazyLauncher.DidSeedArcadeIcon.v1"
+        guard !UserDefaults.standard.bool(forKey: key) else { return }
+        UserDefaults.standard.set(true, forKey: key)
+        guard !includesArcade, var record = configuration.addArcade() else { return }
+        // Place at the far right of every connected screen by default (still movable).
+        let currentMembers = launchers
+        for screen in NSScreen.screens {
+            let vf = screen.visibleFrame
+            let keyName = screenIdentifier(screen)
+            if let rightmost = currentMembers.compactMap({ $0.positions[keyName] }).max(by: { $0.x < $1.x }) {
+                record.positions[keyName] = SavedPosition(x: min(rightmost.x + Double(record.size.panelSide), Double(vf.maxX - record.size.panelSide - 8)), y: rightmost.y)
+            } else {
+                record.positions[keyName] = SavedPosition(x: Double(vf.maxX - record.size.panelSide - 16), y: Double(vf.minY + 16))
+            }
+        }
+        if let idx = configuration.launchers.firstIndex(where: { $0.id == record.id }) {
+            configuration.launchers[idx] = record
+        }
+        save()
+    }
     private let surfaces = BarSurfaces()
     private var badgeTask: Task<Void, Never>?
     private var idleTask: Task<Void, Never>?
@@ -71,6 +105,7 @@ final class LauncherManager: ObservableObject {
         windowService.onError = { [weak self] in self?.actionError = $0 }
         windowService.onBlenderAccessNeeded = { ManagerWindowPresenter.shared.show() }
         if let app = NSWorkspace.shared.frontmostApplication { windowService.didActivate(app) }
+        seedDefaultArcadeIconIfNeeded()
         synchronizeWindows()
 
         let center = NotificationCenter.default
@@ -223,6 +258,10 @@ final class LauncherManager: ObservableObject {
             DesktopActions.showDesktop()
             return
         }
+        if configuration.arcadeLauncher?.id == id {
+            ArcadeWindowController.shared.toggle()
+            return
+        }
         if configuration.trashLauncher?.id == id {
             if !NSWorkspace.shared.open(url) {
                 actionError = "Finder could not open the Trash."
@@ -230,7 +269,80 @@ final class LauncherManager: ObservableObject {
             }
             return
         }
+        if let record = configuration.launchers.first(where: { $0.id == id }) {
+            if record.isFolder {
+                if !NSWorkspace.shared.open(url) {
+                    actionError = "Finder could not open \(record.applicationName)."
+                    NSSound.beep()
+                }
+                return
+            }
+            if record.isScript {
+                runScript(at: url)
+                return
+            }
+        }
         windowService.activate(url)
+    }
+
+    func createFolderOrScriptLauncher() {
+        guard let url = ApplicationPicker.chooseFolderOrScript() else { return }
+        let path = url.standardizedFileURL.path
+        let first = launchers.first
+        let group = launchers.allSatisfy { $0.groupID == first?.groupID } ? first?.groupID : nil
+        let record = LauncherRecord(
+            profileID: configuration.activeProfileID,
+            applicationPath: path,
+            bundleIdentifier: nil,
+            size: configuration.preferredSize ?? first?.size ?? .small,
+            groupID: group,
+            groupOrder: group == nil ? nil : launchers.count,
+            opacity: first?.opacity ?? 1,
+            effectStyle: configuration.defaultEffect
+        )
+        configuration.launchers.append(record)
+        createWindows(for: record)
+        save()
+    }
+
+    private func runScript(at url: URL) {
+        let ext = url.pathExtension.lowercased()
+        if ext == "command" {
+            NSWorkspace.shared.open(url)
+            return
+        }
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let process = Process()
+            switch ext {
+            case "py":
+                process.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+                process.arguments = [url.path]
+            case "scpt":
+                process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+                process.arguments = [url.path]
+            case "zsh":
+                process.executableURL = URL(fileURLWithPath: "/bin/zsh")
+                process.arguments = [url.path]
+            default:
+                process.executableURL = URL(fileURLWithPath: "/bin/bash")
+                process.arguments = [url.path]
+            }
+            do {
+                try process.run()
+                process.waitUntilExit()
+                if process.terminationStatus != 0 {
+                    DispatchQueue.main.async {
+                        self?.actionError = "Script exited with code \(process.terminationStatus)."
+                        NSSound.beep()
+                    }
+                }
+            } catch {
+                DispatchQueue.main.async {
+                    self?.actionError = "Unable to run script: \(error.localizedDescription)"
+                    NSSound.beep()
+                }
+            }
+        }
     }
 
     func quitApplication(for launcherID: UUID) {

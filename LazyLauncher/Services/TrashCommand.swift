@@ -84,7 +84,7 @@ final class TrashCommand: NSObject, NSMenuItemValidation {
         alert.alertStyle = .warning
         alert.messageText = "Couldn’t empty the Trash"
         alert.informativeText = denied
-            ? "In System Settings → Privacy & Security → Automation, enable Finder under LazyLauncher. You can also empty the Trash in Finder."
+            ? "In System Settings → Privacy & Security → Automation, enable Finder under betterDock. You can also empty the Trash in Finder."
             : "Check the Trash in Finder. \(error.localizedDescription)"
         alert.addButton(withTitle: "OK")
         if denied { alert.addButton(withTitle: "Open Settings…") }
