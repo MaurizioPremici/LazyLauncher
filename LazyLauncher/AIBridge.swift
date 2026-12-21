@@ -44,30 +44,80 @@ struct LiveTuning: Codable, Equatable {
     var playerDamageBonus: Int = 0
     var glitchIntensity: Double = 0.0
     var tintName: String = "none"
+    // Extended live visual, FX & weapon controls (0 rebuild!)
+    var laserColor: String = "default"
+    var playerColor: String = "default"
+    var enemyTint: String = "default"
+    var scanlinesOpacity: Double = 0.18
+    var glitchOnKill: Bool = false
+    var screenShakeScale: Double = 1.0
+    var boltSizeScale: Double = 1.0
+    var boltSpeedScale: Double = 1.0
+    var multishotCount: Int = 1
 
     static let `default` = LiveTuning()
 
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        enemySpeedScale   = try c.decodeIfPresent(Double.self, forKey: .enemySpeedScale)   ?? 1.0
+        spawnRateScale    = try c.decodeIfPresent(Double.self, forKey: .spawnRateScale)    ?? 1.0
+        fireCooldownScale = try c.decodeIfPresent(Double.self, forKey: .fireCooldownScale) ?? 1.0
+        maxEnemiesBonus   = try c.decodeIfPresent(Int.self,    forKey: .maxEnemiesBonus)   ?? 0
+        enemyHpScale      = try c.decodeIfPresent(Double.self, forKey: .enemyHpScale)      ?? 1.0
+        playerDamageBonus = try c.decodeIfPresent(Int.self,    forKey: .playerDamageBonus) ?? 0
+        glitchIntensity   = try c.decodeIfPresent(Double.self, forKey: .glitchIntensity)   ?? 0.0
+        tintName          = try c.decodeIfPresent(String.self, forKey: .tintName)          ?? "none"
+        laserColor        = try c.decodeIfPresent(String.self, forKey: .laserColor)        ?? "default"
+        playerColor       = try c.decodeIfPresent(String.self, forKey: .playerColor)       ?? "default"
+        enemyTint         = try c.decodeIfPresent(String.self, forKey: .enemyTint)         ?? "default"
+        scanlinesOpacity  = try c.decodeIfPresent(Double.self, forKey: .scanlinesOpacity)  ?? 0.18
+        glitchOnKill      = try c.decodeIfPresent(Bool.self,   forKey: .glitchOnKill)      ?? false
+        screenShakeScale  = try c.decodeIfPresent(Double.self, forKey: .screenShakeScale)  ?? 1.0
+        boltSizeScale     = try c.decodeIfPresent(Double.self, forKey: .boltSizeScale)     ?? 1.0
+        boltSpeedScale    = try c.decodeIfPresent(Double.self, forKey: .boltSpeedScale)    ?? 1.0
+        multishotCount    = try c.decodeIfPresent(Int.self,    forKey: .multishotCount)    ?? 1
+    }
+
     mutating func clamped() {
-        enemySpeedScale = min(3.0, max(0.3, enemySpeedScale))
-        spawnRateScale = min(3.0, max(0.3, spawnRateScale))
+        enemySpeedScale   = min(3.0, max(0.3, enemySpeedScale))
+        spawnRateScale    = min(3.0, max(0.3, spawnRateScale))
         fireCooldownScale = min(2.5, max(0.25, fireCooldownScale))
-        maxEnemiesBonus = min(15, max(-5, maxEnemiesBonus))
-        enemyHpScale = min(4.0, max(0.5, enemyHpScale))
+        maxEnemiesBonus   = min(15, max(-5, maxEnemiesBonus))
+        enemyHpScale      = min(4.0, max(0.5, enemyHpScale))
         playerDamageBonus = min(4, max(0, playerDamageBonus))
-        glitchIntensity = min(1.0, max(0.0, glitchIntensity))
-        tintName = tintName.lowercased()
+        glitchIntensity   = min(1.0, max(0.0, glitchIntensity))
+        tintName          = tintName.lowercased()
+        laserColor        = laserColor.lowercased()
+        playerColor       = playerColor.lowercased()
+        enemyTint         = enemyTint.lowercased()
+        scanlinesOpacity  = min(0.8, max(0.0, scanlinesOpacity))
+        screenShakeScale  = min(3.0, max(0.0, screenShakeScale))
+        boltSizeScale     = min(3.0, max(0.5, boltSizeScale))
+        boltSpeedScale    = min(2.5, max(0.5, boltSpeedScale))
+        multishotCount    = min(5, max(1, multishotCount))
     }
 
     func merged(with patch: LiveTuningPatch) -> LiveTuning {
         var copy = self
-        if let v = patch.enemySpeedScale { copy.enemySpeedScale = v }
-        if let v = patch.spawnRateScale { copy.spawnRateScale = v }
+        if let v = patch.enemySpeedScale   { copy.enemySpeedScale = v }
+        if let v = patch.spawnRateScale    { copy.spawnRateScale = v }
         if let v = patch.fireCooldownScale { copy.fireCooldownScale = v }
-        if let v = patch.maxEnemiesBonus { copy.maxEnemiesBonus = v }
-        if let v = patch.enemyHpScale { copy.enemyHpScale = v }
+        if let v = patch.maxEnemiesBonus   { copy.maxEnemiesBonus = v }
+        if let v = patch.enemyHpScale      { copy.enemyHpScale = v }
         if let v = patch.playerDamageBonus { copy.playerDamageBonus = v }
-        if let v = patch.glitchIntensity { copy.glitchIntensity = v }
-        if let v = patch.tintName { copy.tintName = v }
+        if let v = patch.glitchIntensity   { copy.glitchIntensity = v }
+        if let v = patch.tintName          { copy.tintName = v }
+        if let v = patch.laserColor        { copy.laserColor = v }
+        if let v = patch.playerColor       { copy.playerColor = v }
+        if let v = patch.enemyTint         { copy.enemyTint = v }
+        if let v = patch.scanlinesOpacity  { copy.scanlinesOpacity = v }
+        if let v = patch.glitchOnKill      { copy.glitchOnKill = v }
+        if let v = patch.screenShakeScale  { copy.screenShakeScale = v }
+        if let v = patch.boltSizeScale     { copy.boltSizeScale = v }
+        if let v = patch.boltSpeedScale    { copy.boltSpeedScale = v }
+        if let v = patch.multishotCount    { copy.multishotCount = v }
         copy.clamped()
         return copy
     }
@@ -82,6 +132,15 @@ struct LiveTuningPatch: Codable {
     var playerDamageBonus: Int?
     var glitchIntensity: Double?
     var tintName: String?
+    var laserColor: String?
+    var playerColor: String?
+    var enemyTint: String?
+    var scanlinesOpacity: Double?
+    var glitchOnKill: Bool?
+    var screenShakeScale: Double?
+    var boltSizeScale: Double?
+    var boltSpeedScale: Double?
+    var multishotCount: Int?
 }
 
 struct AIOpponentState: Codable, Equatable {
@@ -381,6 +440,31 @@ final class AIBridgeController: ObservableObject {
 
         stagingRevision &+= 1
         lastStagingStamp = Date()
+    }
+
+    func resolvedColor(named raw: String, time: Double, phase: Double = 0, fallback: Color) -> Color {
+        switch raw.lowercased() {
+        case "rainbow":
+            let hue = (time * 1.45 + phase).truncatingRemainder(dividingBy: 1.0)
+            return Color(hue: hue < 0 ? hue + 1 : hue, saturation: 0.96, brightness: 1.0)
+        case "cyan":    return Color(red: 0.14, green: 0.96, blue: 1.0)
+        case "magenta": return Color(red: 1.0, green: 0.22, blue: 0.84)
+        case "gold":    return Color(red: 1.0, green: 0.86, blue: 0.18)
+        case "red":     return Color(red: 1.0, green: 0.16, blue: 0.24)
+        case "green":   return Color(red: 0.18, green: 1.0, blue: 0.34)
+        case "white":   return .white
+        case "amber":   return Color(red: 1.0, green: 0.68, blue: 0.12)
+        default:        return fallback
+        }
+    }
+
+    func triggerGlitchOnKill() {
+        guard tuning.glitchOnKill else { return }
+        let palette = ["red", "cyan", "green", "magenta", "amber"]
+        let candidates = palette.filter { $0 != liveTintName }
+        let nextTint = candidates.randomElement() ?? "cyan"
+        let nextIntensity = Double.random(in: 0.52...0.98)
+        applyFX(intensity: nextIntensity, tint: nextTint)
     }
 
     func applyTuningPatch(_ patch: LiveTuningPatch, stageOnly: Bool = true) {

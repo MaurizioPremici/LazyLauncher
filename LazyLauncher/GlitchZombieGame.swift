@@ -1238,11 +1238,14 @@ struct GlitchZombieHostView: View {
         ctx.stroke(Path(CGRect(x: pt.x - 10, y: pt.y - 10, width: 20, height: 20)), with: .color(col.opacity(0.92)), lineWidth: 1.5)
         ctx.fill(Path(ellipseIn: CGRect(x: pt.x - 2, y: pt.y - 2, width: 4, height: 4)), with: .color(.red))
 
-        // Scanlines
-        var y: CGFloat = 0
-        while y < size.height {
-            ctx.fill(Path(CGRect(x: 0, y: y, width: size.width, height: 1)), with: .color(Color.black.opacity(0.18)))
-            y += 3
+        // Scanlines (live tunable!)
+        let scanAlpha = AIBridgeController.shared.tuning.scanlinesOpacity
+        if scanAlpha > 0.01 {
+            var y: CGFloat = 0
+            while y < size.height {
+                ctx.fill(Path(CGRect(x: 0, y: y, width: size.width, height: 1)), with: .color(Color.black.opacity(scanAlpha)))
+                y += 3
+            }
         }
     }
 

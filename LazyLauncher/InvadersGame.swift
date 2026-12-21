@@ -632,27 +632,38 @@ final class SuperInvadersEngine: ObservableObject {
             }
         }
 
-        // Player Weapon Fire (balanced so power-ups feel AMAZING!)
+        // Player Weapon Fire (balanced so power-ups feel AMAZING + live tuning!)
         fireCD = max(0, fireCD - dt)
         if (isFiring || keyFire) && fireCD <= 0 {
+            let tune = bridge.tuning
             let isPierce = pierceTimer > 0
+            let bSpeed = CGFloat(tune.boltSpeedScale)
             if overdriveTimer > 0 {
                 for vx in [-145, -72, 0, 72, 145] as [CGFloat] {
-                    bolts.append(InvBolt(x: playerX + vx * 0.06, y: Self.height - 50, vx: vx, vy: -540,
+                    bolts.append(InvBolt(x: playerX + vx * 0.06, y: Self.height - 50, vx: vx, vy: -540 * bSpeed,
                                          isPlayer: true, piercing: true, golden: true, hitsLeft: 3))
                 }
-                fireCD = 0.095
-            } else if spreadTimer > 0 {
-                for vx in [-90, 0, 90] as [CGFloat] {
-                    bolts.append(InvBolt(x: playerX, y: Self.height - 50, vx: vx, vy: -500,
+                fireCD = max(0.03, 0.095 * tune.fireCooldownScale)
+            } else if spreadTimer > 0 || tune.multishotCount >= 3 {
+                let count = max(3, tune.multishotCount)
+                let half = (count - 1) / 2
+                for k in -half...half {
+                    let vx = CGFloat(k) * 72
+                    bolts.append(InvBolt(x: playerX + CGFloat(k) * 4, y: Self.height - 50, vx: vx, vy: -500 * bSpeed,
                                          isPlayer: true, piercing: isPierce, hitsLeft: isPierce ? 3 : 1))
                 }
-                fireCD = 0.13
+                fireCD = max(0.03, 0.13 * tune.fireCooldownScale)
+            } else if tune.multishotCount == 2 {
+                bolts.append(InvBolt(x: playerX - 8, y: Self.height - 50, vx: 0, vy: -510 * bSpeed,
+                                     isPlayer: true, piercing: isPierce, hitsLeft: isPierce ? 3 : 1))
+                bolts.append(InvBolt(x: playerX + 8, y: Self.height - 50, vx: 0, vy: -510 * bSpeed,
+                                     isPlayer: true, piercing: isPierce, hitsLeft: isPierce ? 3 : 1))
+                fireCD = max(0.03, (isPierce ? 0.14 : 0.125) * tune.fireCooldownScale)
             } else {
                 // Crisp fast single/double arcade laser
-                bolts.append(InvBolt(x: playerX, y: Self.height - 50, vx: 0, vy: -510,
+                bolts.append(InvBolt(x: playerX, y: Self.height - 50, vx: 0, vy: -510 * bSpeed,
                                      isPlayer: true, piercing: isPierce, hitsLeft: isPierce ? 3 : 1))
-                fireCD = isPierce ? 0.14 : 0.125
+                fireCD = max(0.03, (isPierce ? 0.14 : 0.125) * tune.fireCooldownScale)
             }
             play(hit: false)
         }
@@ -956,6 +967,7 @@ final class SuperInvadersEngine: ObservableObject {
                                 case .dart:      pts = 90;  col = Color(red: 1, green: 0.16, blue: 0.24)
                                 }
                                 score += pts; saveHI()
+                                AIBridgeController.shared.triggerGlitchOnKill()
                                 booms.append(InvBoom(x: dead.x, y: dead.y, scale: dead.kind == .cruiser ? 1.2 : 1.0))
                                 burst(at: CGPoint(x: dead.x, y: dead.y), color: col, count: dead.kind == .cruiser ? 22 : 14, maxR: 46, shakeAmt: 3.6)
                                 maybeDropPowerUp(at: CGPoint(x: dead.x, y: dead.y), guaranteed: dead.kind == .cruiser || dead.kind == .shieldOrb)
@@ -975,6 +987,7 @@ final class SuperInvadersEngine: ObservableObject {
                             let mult = min(4, max(1, combo / 3))
                             let pts = (3 - aliens[i].kind.rawValue) * 25 * mult
                             score += pts; saveHI()
+                            AIBridgeController.shared.triggerGlitchOnKill()
                             let col = aliens[i].kind.color
                             booms.append(InvBoom(x: aliens[i].x, y: aliens[i].y))
                             burst(at: CGPoint(x: aliens[i].x, y: aliens[i].y), color: col, count: 10, maxR: 30, shakeAmt: 1.8)
@@ -1315,19 +1328,25 @@ struct InvadersHostView: View {
             let plumeH = CGFloat(10 + sin(game.animTime * 48) * 4)
             c.fill(Path(ellipseIn: CGRect(x: game.playerX - 6, y: SuperInvadersEngine.height - 17, width: 12, height: plumeH)),
                    with: .color((game.overdriveTimer > 0 ? Color.yellow : Color.cyan).opacity(0.75)))
-            let shipCol = game.overdriveTimer > 0 ? Color.yellow
+            let baseShipCol = game.overdriveTimer > 0 ? Color.yellow
                 : (game.pierceTimer > 0 ? Color(red: 1, green: 0.35, blue: 1) : Color(red: 0.14, green: 0.98, blue: 0.18))
+            let shipCol = AIBridgeController.shared.resolvedColor(named: AIBridgeController.shared.tuning.playerColor, time: game.animTime, fallback: baseShipCol)
             RetroSprites.drawMatrix(ctx: &c, matrix: RetroSprites.cannon, centerX: game.playerX,
                                     centerY: SuperInvadersEngine.height - 30, pixelSize: 4.5,
                                     color: shipCol, glow: shipCol, tilt: game.playerTilt)
         }
 
-        // Volumetric neon lasers
-        for b in game.bolts {
+        // Volumetric neon lasers (live tunable color/rainbow & size!)
+        let bScale = CGFloat(AIBridgeController.shared.tuning.boltSizeScale)
+        let laserPref = AIBridgeController.shared.tuning.laserColor
+        for (bi, b) in game.bolts.enumerated() {
             if b.isPlayer {
-                let col: Color = b.golden ? .yellow : (b.piercing ? Color(red: 1, green: 0.28, blue: 1) : Color(red: 0.18, green: 1.0, blue: 0.28))
-                c.fill(Path(CGRect(x: b.x - 4, y: b.y - 12, width: 8, height: 24)), with: .color(col.opacity(0.28)))
-                c.fill(Path(CGRect(x: b.x - 1.6, y: b.y - 9, width: 3.2, height: 18)), with: .color(.white))
+                let baseCol: Color = b.golden ? .yellow : (b.piercing ? Color(red: 1, green: 0.28, blue: 1) : Color(red: 0.18, green: 1.0, blue: 0.28))
+                let col = AIBridgeController.shared.resolvedColor(named: laserPref, time: game.animTime, phase: Double(bi) * 0.11 + Double(b.y) * 0.004, fallback: baseCol)
+                let w = 8 * bScale, h = 24 * bScale
+                let iw = 3.2 * bScale, ih = 18 * bScale
+                c.fill(Path(CGRect(x: b.x - w / 2, y: b.y - h / 2, width: w, height: h)), with: .color(col.opacity(0.42)))
+                c.fill(Path(CGRect(x: b.x - iw / 2, y: b.y - ih / 2, width: iw, height: ih)), with: .color(laserPref == "rainbow" ? col : .white))
             } else if b.aimed {
                 c.fill(Path(ellipseIn: CGRect(x: b.x - 6, y: b.y - 6, width: 12, height: 12)), with: .color(Color.orange.opacity(0.35)))
                 c.fill(Path(ellipseIn: CGRect(x: b.x - 3.2, y: b.y - 3.2, width: 6.4, height: 6.4)), with: .color(.yellow))
@@ -1344,11 +1363,14 @@ struct InvadersHostView: View {
                    at: CGPoint(x: bn.x, y: bn.y))
         }
 
-        // Subtle CRT phosphor scanlines
-        var y: CGFloat = 0
-        while y < size.height {
-            ctx.fill(Path(CGRect(x: 0, y: y, width: size.width, height: 1)), with: .color(Color.black.opacity(0.18)))
-            y += 4
+        // Subtle CRT phosphor scanlines (live tunable!)
+        let scanAlpha = AIBridgeController.shared.tuning.scanlinesOpacity
+        if scanAlpha > 0.01 {
+            var y: CGFloat = 0
+            while y < size.height {
+                ctx.fill(Path(CGRect(x: 0, y: y, width: size.width, height: 1)), with: .color(Color.black.opacity(scanAlpha)))
+                y += 4
+            }
         }
     }
 }

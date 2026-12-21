@@ -941,16 +941,19 @@ struct DeadWaveArcadeView: View {
             ctx.stroke(Path(ellipseIn: CGRect(x: r.x - rad, y: r.y - rad, width: rad * 2, height: rad * 2)),
                        with: .color(r.color.opacity(Double(1 - t) * 0.82)), lineWidth: 2.6 * (1 - t) + 0.5)
         }
-        for t in game.tracers {
+        for (ti, t) in game.tracers.enumerated() {
             let a = max(0, 1.0 - t.age / 0.11)
             let baseAng = atan2(t.to.y - t.from.y, t.to.x - t.from.x)
+            let bridge = AIBridgeController.shared
             for k in -2...2 {
                 let spread = baseAng + Double(k) * 0.085
                 let len = hypot(t.to.x - t.from.x, t.to.y - t.from.y) * (k == 0 ? 1.0 : 0.45)
                 let end = CGPoint(x: t.from.x + CGFloat(cos(spread)) * len, y: t.from.y + CGFloat(sin(spread)) * len)
                 var p = Path(); p.move(to: t.from); p.addLine(to: end)
-                let col: Color = k == 0 ? t.color : Color(red: 1.0, green: 0.48, blue: 0.08)
-                ctx.stroke(p, with: .color(col.opacity(a)), style: StrokeStyle(lineWidth: k == 0 ? 3.2 : 1.9, lineCap: .round))
+                let baseCol: Color = k == 0 ? t.color : Color(red: 1.0, green: 0.48, blue: 0.08)
+                let col = bridge.resolvedColor(named: bridge.tuning.laserColor, time: game.animTime, phase: Double(ti + k) * 0.14, fallback: baseCol)
+                let lw = (k == 0 ? 3.2 : 1.9) * CGFloat(bridge.tuning.boltSizeScale)
+                ctx.stroke(p, with: .color(col.opacity(a)), style: StrokeStyle(lineWidth: lw, lineCap: .round))
             }
         }
         if AIBridgeController.shared.isPlayMode {
