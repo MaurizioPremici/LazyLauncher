@@ -12,6 +12,7 @@ enum ArcadeGameKind: String, CaseIterable, Identifiable {
     case smash = "Smash"
     case turret = "Turret"
     case harmonies = "Harmonies"
+    case floor14 = "FLOOR 14"
 
     var id: String { rawValue }
 
@@ -26,6 +27,7 @@ enum ArcadeGameKind: String, CaseIterable, Identifiable {
         case .smash:     return "Smsh"
         case .turret:    return "Turr"
         case .harmonies: return "Harm"
+        case .floor14:   return "FL14"
         }
     }
 
@@ -40,6 +42,7 @@ enum ArcadeGameKind: String, CaseIterable, Identifiable {
         case .smash:     return "square.grid.2x2.fill"
         case .turret:    return "dot.radiowaves.left.and.right"
         case .harmonies: return "waveform.circle"
+        case .floor14:   return "terminal.fill"
         }
     }
 
@@ -54,6 +57,7 @@ enum ArcadeGameKind: String, CaseIterable, Identifiable {
         case .smash:     return "PHYSICS"
         case .turret:    return "360° DEF"
         case .harmonies: return "AMBIENT"
+        case .floor14:   return "DOS CRT"
         }
     }
 
@@ -68,6 +72,7 @@ enum ArcadeGameKind: String, CaseIterable, Identifiable {
         case .smash:     return Color(red: 0.98, green: 0.28, blue: 0.68)
         case .turret:    return Color(red: 0.98, green: 0.92, blue: 0.20)
         case .harmonies: return Color(red: 0.66, green: 0.48, blue: 1.0)
+        case .floor14:   return Color(red: 1.0, green: 0.69, blue: 0.12)
         }
     }
 }
@@ -701,6 +706,7 @@ struct ArcadeHubView: View {
         case .smash:     SmashHostView(active: $hub.isActive, soundEnabled: $hub.soundEnabled)
         case .turret:    TurretHostView(active: $hub.isActive, soundEnabled: $hub.soundEnabled)
         case .harmonies: ResonanceArcadeView(active: $hub.isActive, soundEnabled: $hub.soundEnabled)
+        case .floor14:   Floor14ArcadeView(active: $hub.isActive, soundEnabled: $hub.soundEnabled)
         }
     }
 }

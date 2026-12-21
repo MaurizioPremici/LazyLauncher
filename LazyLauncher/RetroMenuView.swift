@@ -14,6 +14,7 @@ extension ArcadeGameKind {
         case .smash:     return "SHATTER NEON GLASS WALLS"
         case .turret:    return "360° PLASMA DEFENSE"
         case .harmonies: return "INTERFERENCE MANDALAS"
+        case .floor14:   return "HUMAN IN THE LOOP"
         }
     }
 
@@ -28,6 +29,7 @@ extension ArcadeGameKind {
         case .smash:     return Color(red: 0.42, green: 0.88, blue: 1.0)
         case .turret:    return Color(red: 1.0, green: 0.48, blue: 0.14)
         case .harmonies: return Color(red: 0.16, green: 0.94, blue: 1.0)
+        case .floor14:   return Color(red: 1.0, green: 0.69, blue: 0.12)
         }
     }
 
@@ -704,6 +706,7 @@ private struct HeroArtworkCanvas: View {
         case .smash:     smashScene
         case .turret:    turretScene
         case .harmonies: harmoniesScene
+        case .floor14:   floor14Scene
         }
     }
 
@@ -1196,6 +1199,34 @@ private struct HeroArtworkCanvas: View {
             ctx.fill(Path(ellipseIn: CGRect(x: cx - 10, y: cy - 10, width: 20, height: 20)), with: .color(gold))
             ctx.stroke(Path(ellipseIn: CGRect(x: cx - 14, y: cy - 14, width: 28, height: 28)),
                        with: .color(Color.orange.opacity(0.75)), lineWidth: 1.4)
+        }
+    }
+
+    private var floor14Scene: some View {
+        let amber = Color(red: 1.0, green: 0.69, blue: 0.12)
+        return ZStack {
+            Color(red: 0.06, green: 0.04, blue: 0.01)
+            VStack(spacing: 4) {
+                Text("YOU")
+                    .font(.system(size: 26, weight: .black, design: .monospaced))
+                    .foregroundColor(amber)
+                    .shadow(color: amber.opacity(0.65), radius: 8)
+                Text("HUMANS 55 ↓ · AGENTS 01 ↑")
+                    .font(.system(size: 6.8, weight: .bold, design: .monospaced))
+                    .foregroundColor(.white.opacity(0.85))
+                HStack(spacing: 5) {
+                    Text("[y]")
+                        .font(.system(size: 7.5, weight: .black, design: .monospaced))
+                        .foregroundColor(.black)
+                        .padding(.horizontal, 5).padding(.vertical, 2)
+                        .background(amber).cornerRadius(2)
+                    Text("[N]")
+                        .font(.system(size: 7.5, weight: .black, design: .monospaced))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 5).padding(.vertical, 2)
+                        .background(Color.red.opacity(0.85)).cornerRadius(2)
+                }
+            }
         }
     }
 
