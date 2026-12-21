@@ -216,6 +216,19 @@ struct MCPChatDrawer: View {
                         .lineLimit(1)
                 }
                 Spacer()
+                Button {
+                    bridge.isChatDetached.toggle()
+                } label: {
+                    Image(systemName: bridge.isChatDetached ? "arrow.down.right.and.arrow.up.left" : "arrow.up.right.square")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundColor(.white.opacity(0.8))
+                        .frame(width: 24, height: 24)
+                        .background(Color.white.opacity(0.08))
+                        .clipShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .help(bridge.isChatDetached ? "Aggancia la chat dentro al gioco" : "Stacca la chat in finestra flottante trascinabile")
+
                 Button(action: onClose) {
                     Image(systemName: "xmark")
                         .font(.system(size: 12, weight: .semibold))
@@ -649,6 +662,64 @@ struct MCPChatDrawer: View {
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
             if statusHint == text { statusHint = nil }
         }
+    }
+}
+
+// MARK: - Detachable Floating Chat Window Controller
+
+@MainActor
+final class FloatingChatPanelController {
+    static let shared = FloatingChatPanelController()
+    private var panel: NSPanel?
+
+    private init() {}
+
+    func sync(visible: Bool, anchorFrame: NSRect) {
+        if visible {
+            show(near: anchorFrame)
+        } else {
+            hide()
+        }
+    }
+
+    func show(near anchorFrame: NSRect) {
+        if panel == nil {
+            let root = MCPChatDrawer(onClose: {
+                AIBridgeController.shared.showingChat = false
+                FloatingChatPanelController.shared.hide()
+            })
+            .clipShape(RoundedRectangle(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.white.opacity(0.22), lineWidth: 1))
+
+            let p = NSPanel(
+                contentRect: NSRect(x: anchorFrame.maxX + 12, y: anchorFrame.minY, width: 268, height: 368),
+                styleMask: [.titled, .fullSizeContentView, .resizable],
+                backing: .buffered,
+                defer: false
+            )
+            p.titleVisibility = .hidden
+            p.titlebarAppearsTransparent = true
+            p.standardWindowButton(.closeButton)?.isHidden = true
+            p.standardWindowButton(.miniaturizeButton)?.isHidden = true
+            p.standardWindowButton(.zoomButton)?.isHidden = true
+            p.isMovableByWindowBackground = true
+            p.hidesOnDeactivate = false
+            p.backgroundColor = .clear
+            p.isOpaque = false
+            p.hasShadow = true
+            p.level = .floating
+            p.minSize = NSSize(width: 230, height: 260)
+            p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+            p.appearance = NSAppearance(named: .darkAqua)
+            p.contentViewController = NSHostingController(rootView: root)
+            p.isReleasedWhenClosed = false
+            panel = p
+        }
+        panel?.orderFront(nil)
+    }
+
+    func hide() {
+        panel?.orderOut(nil)
     }
 }
 

@@ -78,6 +78,16 @@ struct LiveTuning: Codable, Equatable {
     var multishotCount: Int = 1
     // Dynamic live layer stack (replaces rigid single overlay!)
     var layers: [LiveLayer] = []
+    // v7.3.0: Dynamic Retro Text, Particles, Sprite & HUD controls (0 rebuild!)
+    var killMessages: [String] = []
+    var textStyle: String = "glow"        // "glow" | "shadow" | "rainbow" | "glitch" | "bounce" | "pixel"
+    var textColor: String = "gold"
+    var textScale: Double = 1.0           // 0.7 ... 2.2
+    var particleColor: String = "default" // default/rainbow/cyan/magenta/gold/red/green/white
+    var particleScale: Double = 1.0       // 0.5 ... 3.0
+    var spriteScale: Double = 1.0         // 0.6 ... 2.0
+    var sfxPitch: Double = 1.0            // 0.5 ... 2.0
+    var hudAccent: String = "default"     // default/rainbow/cyan/magenta/gold/red/green/white
 
     static let `default` = LiveTuning()
 
@@ -103,6 +113,15 @@ struct LiveTuning: Codable, Equatable {
         boltSpeedScale    = try c.decodeIfPresent(Double.self, forKey: .boltSpeedScale)    ?? 1.0
         multishotCount    = try c.decodeIfPresent(Int.self,    forKey: .multishotCount)    ?? 1
         layers            = try c.decodeIfPresent([LiveLayer].self, forKey: .layers)       ?? []
+        killMessages      = try c.decodeIfPresent([String].self, forKey: .killMessages)    ?? []
+        textStyle         = try c.decodeIfPresent(String.self, forKey: .textStyle)         ?? "glow"
+        textColor         = try c.decodeIfPresent(String.self, forKey: .textColor)         ?? "gold"
+        textScale         = try c.decodeIfPresent(Double.self, forKey: .textScale)         ?? 1.0
+        particleColor     = try c.decodeIfPresent(String.self, forKey: .particleColor)     ?? "default"
+        particleScale     = try c.decodeIfPresent(Double.self, forKey: .particleScale)     ?? 1.0
+        spriteScale       = try c.decodeIfPresent(Double.self, forKey: .spriteScale)       ?? 1.0
+        sfxPitch          = try c.decodeIfPresent(Double.self, forKey: .sfxPitch)          ?? 1.0
+        hudAccent         = try c.decodeIfPresent(String.self, forKey: .hudAccent)         ?? "default"
     }
 
     mutating func clamped() {
@@ -122,7 +141,16 @@ struct LiveTuning: Codable, Equatable {
         boltSizeScale     = min(3.0, max(0.5, boltSizeScale))
         boltSpeedScale    = min(2.5, max(0.5, boltSpeedScale))
         multishotCount    = min(5, max(1, multishotCount))
-        layers = layers.map { var l = $0; l.clamped(); return l }
+        layers            = layers.map { var l = $0; l.clamped(); return l }
+        killMessages      = killMessages.map { String($0.prefix(32)) }.filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+        textStyle         = textStyle.lowercased()
+        textColor         = textColor.lowercased()
+        textScale         = min(2.2, max(0.7, textScale))
+        particleColor     = particleColor.lowercased()
+        particleScale     = min(3.0, max(0.5, particleScale))
+        spriteScale       = min(2.0, max(0.6, spriteScale))
+        sfxPitch          = min(2.0, max(0.5, sfxPitch))
+        hudAccent         = hudAccent.lowercased()
     }
 
     func merged(with patch: LiveTuningPatch) -> LiveTuning {
@@ -145,6 +173,15 @@ struct LiveTuning: Codable, Equatable {
         if let v = patch.boltSpeedScale    { copy.boltSpeedScale = v }
         if let v = patch.multishotCount    { copy.multishotCount = v }
         if let v = patch.layers            { copy.layers = v }
+        if let v = patch.killMessages      { copy.killMessages = v }
+        if let v = patch.textStyle         { copy.textStyle = v }
+        if let v = patch.textColor         { copy.textColor = v }
+        if let v = patch.textScale         { copy.textScale = v }
+        if let v = patch.particleColor     { copy.particleColor = v }
+        if let v = patch.particleScale     { copy.particleScale = v }
+        if let v = patch.spriteScale       { copy.spriteScale = v }
+        if let v = patch.sfxPitch          { copy.sfxPitch = v }
+        if let v = patch.hudAccent         { copy.hudAccent = v }
         copy.clamped()
         return copy
     }
@@ -169,6 +206,15 @@ struct LiveTuningPatch: Codable {
     var boltSpeedScale: Double?
     var multishotCount: Int?
     var layers: [LiveLayer]?
+    var killMessages: [String]?
+    var textStyle: String?
+    var textColor: String?
+    var textScale: Double?
+    var particleColor: String?
+    var particleScale: Double?
+    var spriteScale: Double?
+    var sfxPitch: Double?
+    var hudAccent: String?
 }
 
 struct AIOpponentState: Codable, Equatable {
@@ -295,6 +341,7 @@ final class AIBridgeController: ObservableObject {
     @Published var statusToast: String? = nil
     @Published var chatMessages: [MCPChatMessage] = []
     @Published var showingChat: Bool = false
+    @Published var isChatDetached: Bool = false
     @Published var unreadChatCount: Int = 0
     @Published var aiTyping: Bool = false
 
@@ -303,6 +350,7 @@ final class AIBridgeController: ObservableObject {
     var onSetEra: ((Int) -> Void)?
     var onSayOperator: ((String) -> Void)?
     var onAIAction: ((String) -> Void)?
+    var onSpawnText: ((String, String?, String?, Double?) -> Void)?
     var stateProvider: (() -> AIBridgeState)?
 
     private var timer: AnyCancellable?
@@ -794,6 +842,12 @@ final class AIBridgeController: ObservableObject {
             var patch = LiveTuningPatch()
             patch.layers = []
             applyTuningPatch(patch, stageOnly: true)
+        case "spawn_text":
+            if let txt = c.text?.trimmingCharacters(in: .whitespacesAndNewlines), !txt.isEmpty {
+                onSpawnText?(String(txt.prefix(36)), c.kind, c.tint, c.intensity)
+            }
+        case "capture_snapshot":
+            ArcadeWindowController.shared.captureSnapshot()
         case "set_ai_opponent":
             if !isPlayMode { mode = .play }
             if let s = c.strategy?.lowercased(), let strat = AIStrategy(rawValue: s) {

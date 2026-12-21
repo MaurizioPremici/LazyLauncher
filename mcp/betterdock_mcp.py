@@ -63,6 +63,15 @@ TOOLS = [
                 "boltSizeScale": {"type": "number", "minimum": 0.5, "maximum": 3.0},
                 "boltSpeedScale": {"type": "number", "minimum": 0.5, "maximum": 2.5},
                 "multishotCount": {"type": "integer", "minimum": 1, "maximum": 5},
+                "killMessages": {"type": "array", "items": {"type": "string"}},
+                "textStyle": {"type": "string", "enum": ["glow", "shadow", "rainbow", "glitch", "bounce", "pixel"]},
+                "textColor": {"type": "string"},
+                "textScale": {"type": "number", "minimum": 0.7, "maximum": 2.2},
+                "particleColor": {"type": "string"},
+                "particleScale": {"type": "number", "minimum": 0.5, "maximum": 3.0},
+                "spriteScale": {"type": "number", "minimum": 0.6, "maximum": 2.0},
+                "sfxPitch": {"type": "number", "minimum": 0.5, "maximum": 2.0},
+                "hudAccent": {"type": "string"},
             },
         },
     },
@@ -270,7 +279,7 @@ TOOLS = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "asset": {"type": "string", "description": "Target sprite name without extension, e.g. dw_wraith, gz_hero"},
+                "asset": {"type": "string", "description": "Target sprite name without extension, e.g. dw_wraith, inv_player, inv_alien_1, inv_alien_2"},
                 "preset": {"type": "string", "enum": ["alien", "squid", "ufo", "ship", "wraith", "skull", "heart"]},
                 "matrix": {"type": "string", "description": "Optional custom ASCII rows separated by '|', e.g. '.XX.|XXXX|.XX.'"},
                 "color": {"type": "string", "description": "Hex color (e.g. '#22eeff') or 'rainbow'"},
@@ -280,6 +289,24 @@ TOOLS = [
             },
             "required": ["asset"],
         },
+    },
+    {
+        "name": "spawn_text",
+        "description": "Spawn a dynamic retro arcade floating text popup live inside the game (0 rebuild, zero hardcoded phrases).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "text": {"type": "string", "maxLength": 36},
+                "style": {"type": "string", "enum": ["glow", "shadow", "rainbow", "glitch", "bounce", "pixel"]},
+                "color": {"type": "string"},
+            },
+            "required": ["text"],
+        },
+    },
+    {
+        "name": "capture_game_snapshot",
+        "description": "Capture a live PNG screenshot of the active betterDock game window into ai_bridge/snapshot.png (no screen-recording permission required).",
+        "inputSchema": {"type": "object", "properties": {}},
     },
 ]
 
@@ -317,6 +344,15 @@ def call_tool(name: str, args: dict) -> str:
             "boltSizeScale",
             "boltSpeedScale",
             "multishotCount",
+            "killMessages",
+            "textStyle",
+            "textColor",
+            "textScale",
+            "particleColor",
+            "particleScale",
+            "spriteScale",
+            "sfxPitch",
+            "hudAccent",
         )
         patch = {k: args[k] for k in allowed if k in args}
         return send_cmd({"cmd": "set_tuning", "tuning": patch})
@@ -441,6 +477,16 @@ def call_tool(name: str, args: dict) -> str:
         out_path.write_bytes(png_bytes)
         send_cmd({"cmd": "reload_staging"})
         return json.dumps({"ok": True, "asset": asset, "path": str(out_path), "width": w, "height": h, "bytes": len(png_bytes)})
+    if name == "spawn_text":
+        return send_cmd({
+            "cmd": "spawn_text",
+            "text": str(args["text"])[:36],
+            "kind": str(args.get("style", "glow")),
+            "tint": str(args.get("color", "gold")),
+        })
+    if name == "capture_game_snapshot":
+        send_cmd({"cmd": "capture_snapshot"})
+        return json.dumps({"ok": True, "path": str(BRIDGE_DIR / "snapshot.png")})
     raise ValueError(f"Unknown tool: {name}")
 
 

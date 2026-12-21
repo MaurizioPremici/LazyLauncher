@@ -180,7 +180,7 @@ final class ArcadeWindowController: NSObject, NSWindowDelegate {
     private var chatExtraWidth: CGFloat = 0
 
     func setChatOpen(_ open: Bool) {
-        // Chat now floats cleanly as a compact Messenger-style overlay inside the window — never widens into a blank column!
+        // Chat floats inside the overlay or detaches to its own draggable NSPanel.
         guard let panel else { return }
         if chatExtraWidth != 0 {
             var frame = panel.frame
@@ -188,12 +188,28 @@ final class ArcadeWindowController: NSObject, NSWindowDelegate {
             chatExtraWidth = 0
             panel.setFrame(frame, display: true, animate: true)
         }
+        FloatingChatPanelController.shared.sync(
+            visible: open && AIBridgeController.shared.isChatDetached,
+            anchorFrame: panel.frame
+        )
+    }
+
+    func captureSnapshot() {
+        guard let view = panel?.contentView else { return }
+        let bounds = view.bounds
+        guard bounds.width > 10, bounds.height > 10,
+              let rep = view.bitmapImageRepForCachingDisplay(in: bounds) else { return }
+        view.cacheDisplay(in: bounds, to: rep)
+        guard let png = rep.representation(using: .png, properties: [:]) else { return }
+        let out = AIBridgeController.shared.bridgeDir.appendingPathComponent("snapshot.png")
+        try? png.write(to: out, options: .atomic)
     }
 
     func hide() {
         chatExtraWidth = 0
         ArcadeHubState.shared.isActive = false
         AIBridgeController.shared.showingChat = false
+        FloatingChatPanelController.shared.hide()
         saveFrame()
         isVisible = false
         AIBridgeController.shared.stop()
@@ -280,7 +296,7 @@ struct ArcadeHubView: View {
     private let staticTimer = Timer.publish(every: 1.0 / 30.0, on: .main, in: .common).autoconnect()
 
     var body: some View {
-        let chatDocked = bridge.isEnabled && bridge.showingChat
+        let chatDocked = bridge.isEnabled && bridge.showingChat && !bridge.isChatDetached
         ZStack(alignment: .bottomTrailing) {
             GeometryReader { geo in
                 let baseW: CGFloat = 484
@@ -398,8 +414,14 @@ struct ArcadeHubView: View {
             lineWidth: glitchPhase > 0.25 ? 1.8 : 1.2
         ))
         .clipShape(RoundedRectangle(cornerRadius: 14))
+        .onChange(of: bridge.showingChat) { _, open in
+            ArcadeWindowController.shared.setChatOpen(open)
+        }
+        .onChange(of: bridge.isChatDetached) { _, _ in
+            ArcadeWindowController.shared.setChatOpen(bridge.showingChat)
+        }
         .onChange(of: chatDocked) { _, isOpen in
-            ArcadeWindowController.shared.setChatOpen(isOpen)
+            ArcadeWindowController.shared.setChatOpen(isOpen || (bridge.showingChat && bridge.isChatDetached))
         }
         .onReceive(staticTimer) { _ in
             if staticPhase > 0.01 {

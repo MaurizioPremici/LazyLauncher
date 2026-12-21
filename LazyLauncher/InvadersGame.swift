@@ -409,6 +409,13 @@ final class SuperInvadersEngine: ObservableObject {
                 break
             }
         }
+        b.onSpawnText = { [weak self] text, _, tint, _ in
+            guard let self else { return }
+            let col = b.resolvedColor(named: tint ?? b.tuning.textColor, time: self.animTime, fallback: .yellow)
+            let x = CGFloat.random(in: 95...(Self.width - 95))
+            let y = CGFloat.random(in: 85...(Self.height - 135))
+            self.banner(at: CGPoint(x: x, y: y), text: text, color: col)
+        }
     }
 
     func restart() {
@@ -968,6 +975,10 @@ final class SuperInvadersEngine: ObservableObject {
                                 }
                                 score += pts; saveHI()
                                 AIBridgeController.shared.triggerGlitchOnKill()
+                                if let msg = AIBridgeController.shared.tuning.killMessages.randomElement() {
+                                    let tcol = AIBridgeController.shared.resolvedColor(named: AIBridgeController.shared.tuning.textColor, time: animTime, fallback: .yellow)
+                                    banner(at: CGPoint(x: dead.x, y: dead.y - 10), text: msg, color: tcol)
+                                }
                                 booms.append(InvBoom(x: dead.x, y: dead.y, scale: dead.kind == .cruiser ? 1.2 : 1.0))
                                 burst(at: CGPoint(x: dead.x, y: dead.y), color: col, count: dead.kind == .cruiser ? 22 : 14, maxR: 46, shakeAmt: 3.6)
                                 maybeDropPowerUp(at: CGPoint(x: dead.x, y: dead.y), guaranteed: dead.kind == .cruiser || dead.kind == .shieldOrb)
@@ -1205,14 +1216,18 @@ struct InvadersHostView: View {
             c.fill(Path(CGRect(x: size.width / 2 - bw / 2, y: 12, width: bw * hpRatio, height: 6)), with: .color(.red))
         }
 
-        // Authentic 1978 alien formation (or live hot-reloaded inv_alien.png!)
-        let liveAlienImg = AIBridgeController.shared.liveSpriteImage(named: "inv_alien")
+        // Authentic 1978 alien formation (supports 2-frame live sprites inv_alien_1/inv_alien_2 or inv_alien!)
+        let bShared = AIBridgeController.shared
+        let framedAlienImg = bShared.liveSpriteImage(named: game.animFrame == 0 ? "inv_alien_1" : "inv_alien_2")
+            ?? bShared.liveSpriteImage(named: "inv_alien")
+        let sprScale = CGFloat(bShared.tuning.spriteScale)
         for a in game.aliens where a.alive {
-            if let nsImg = liveAlienImg {
-                c.draw(Image(nsImage: nsImg), in: CGRect(x: a.x - 18, y: a.y - 14, width: 36, height: 28))
+            if let nsImg = framedAlienImg {
+                let w = 36 * sprScale, h = 28 * sprScale
+                c.draw(Image(nsImage: nsImg), in: CGRect(x: a.x - w / 2, y: a.y - h / 2, width: w, height: h))
             } else {
                 RetroSprites.drawMatrix(ctx: &c, matrix: a.kind.sprite(frame: game.animFrame), centerX: a.x, centerY: a.y,
-                                        pixelSize: 3.7, color: a.kind.color, glow: a.kind.color)
+                                        pixelSize: 3.7 * sprScale, color: a.kind.color, glow: a.kind.color)
             }
         }
 
@@ -1373,11 +1388,32 @@ struct InvadersHostView: View {
             }
         }
 
-        // Important event banners only
-        for bn in game.banners {
-            let a = max(0, 1.0 - bn.age / 0.85)
-            c.draw(Text(bn.text).font(.system(size: 11, weight: .black, design: .monospaced)).foregroundColor(bn.color.opacity(a)),
-                   at: CGPoint(x: bn.x, y: bn.y))
+        // Retro dynamic floating text banners (pixel / rainbow / glitch / bounce / glow / shadow)
+        let txtStyle = AIBridgeController.shared.tuning.textStyle
+        let txtScale = CGFloat(AIBridgeController.shared.tuning.textScale)
+        for (idx, bn) in game.banners.enumerated() {
+            let progress = bn.age / 0.85
+            let a = max(0, 1.0 - progress)
+            let baseCol = txtStyle == "rainbow"
+                ? AIBridgeController.shared.resolvedColor(named: "rainbow", time: game.animTime, phase: Double(idx) * 0.21, fallback: bn.color)
+                : bn.color
+            let bounceY: CGFloat = txtStyle == "bounce" ? CGFloat(abs(sin(bn.age * 16)) * -8.0) : 0
+            let glitchX: CGFloat = txtStyle == "glitch" ? CGFloat(sin(bn.age * 95) * 4.5) : 0
+            let fontSz = 11.5 * txtScale * (txtStyle == "bounce" ? (1.0 + 0.16 * CGFloat(sin(bn.age * 12))) : 1.0)
+            let pt = CGPoint(x: bn.x + glitchX, y: bn.y + bounceY)
+
+            if txtStyle == "shadow" || txtStyle == "pixel" || txtStyle == "glow" {
+                c.draw(Text(bn.text).font(.system(size: fontSz, weight: .black, design: .monospaced)).foregroundColor(.black.opacity(a * 0.9)),
+                       at: CGPoint(x: pt.x + 1.8, y: pt.y + 1.8))
+            }
+            if txtStyle == "glitch" {
+                c.draw(Text(bn.text).font(.system(size: fontSz, weight: .black, design: .monospaced)).foregroundColor(.cyan.opacity(a * 0.75)),
+                       at: CGPoint(x: pt.x - 2.2, y: pt.y))
+                c.draw(Text(bn.text).font(.system(size: fontSz, weight: .black, design: .monospaced)).foregroundColor(.red.opacity(a * 0.75)),
+                       at: CGPoint(x: pt.x + 2.2, y: pt.y))
+            }
+            c.draw(Text(bn.text).font(.system(size: fontSz, weight: .black, design: .monospaced)).foregroundColor(baseCol.opacity(a)),
+                   at: pt)
         }
 
         // Subtle CRT phosphor scanlines (live tunable!)
