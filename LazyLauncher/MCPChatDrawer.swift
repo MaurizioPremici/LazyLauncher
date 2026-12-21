@@ -526,10 +526,12 @@ struct MCPChatDrawer: View {
 
     private func send() {
         let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        var didSend = false
         if let img = pendingImage {
             if let saved = DockRefsStore.addImage(img, label: pendingLabel.isEmpty ? nil : pendingLabel, comment: trimmed) {
                 bridge.appendChatMessage(role: "user", text: trimmed, imageFilename: saved.filename)
                 flashHint("Foto inviata")
+                didSend = true
             }
             pendingImage = nil
             pendingLabel = ""
@@ -537,6 +539,17 @@ struct MCPChatDrawer: View {
         } else if !trimmed.isEmpty {
             bridge.appendChatMessage(role: "user", text: trimmed)
             draft = ""
+            didSend = true
+        }
+        if didSend {
+            // Automatically show WhatsApp-style 3 dots while waiting for AI reply!
+            bridge.aiTyping = true
+            let sentCount = bridge.chatMessages.count
+            DispatchQueue.main.asyncAfter(deadline: .now() + 25.0) {
+                if bridge.chatMessages.count == sentCount && bridge.aiTyping {
+                    bridge.aiTyping = false
+                }
+            }
         }
     }
 

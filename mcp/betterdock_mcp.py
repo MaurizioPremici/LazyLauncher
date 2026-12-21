@@ -220,6 +220,50 @@ TOOLS = [
             "required": ["typing"],
         },
     },
+    {
+        "name": "set_live_layers",
+        "description": "Replace the entire dynamic live layer stack (each layer can be placed 'below' or 'above' the game with its own kind/color/opacity/intensity/speed/blendMode).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "layers": {"type": "array", "items": {"type": "object"}},
+            },
+            "required": ["layers"],
+        },
+    },
+    {
+        "name": "add_live_layer",
+        "description": "Add or update a single live layer by id ('noise', 'glitch', 'scanlines', 'tint', 'vignette', 'grid', 'flash') placed 'below' or 'above' the game.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "id": {"type": "string"},
+                "kind": {"type": "string", "enum": ["noise", "glitch", "scanlines", "tint", "vignette", "grid", "flash"]},
+                "placement": {"type": "string", "enum": ["below", "above"]},
+                "color": {"type": "string"},
+                "opacity": {"type": "number", "minimum": 0.0, "maximum": 1.0},
+                "intensity": {"type": "number", "minimum": 0.0, "maximum": 1.0},
+                "speed": {"type": "number", "minimum": 0.0, "maximum": 4.0},
+                "blendMode": {"type": "string", "enum": ["normal", "screen", "multiply", "plusLighter"]},
+                "enabled": {"type": "boolean"},
+            },
+            "required": ["id", "kind"],
+        },
+    },
+    {
+        "name": "remove_live_layer",
+        "description": "Remove a live layer by id.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"id": {"type": "string"}},
+            "required": ["id"],
+        },
+    },
+    {
+        "name": "clear_live_layers",
+        "description": "Remove all dynamic live layers.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 
@@ -341,6 +385,25 @@ def call_tool(name: str, args: dict) -> str:
         return send_cmd({"cmd": "chat_ai", "text": str(args["text"])[:400]})
     if name == "set_mcp_typing":
         return send_cmd({"cmd": "set_typing", "typing": bool(args["typing"])})
+    if name == "set_live_layers":
+        return send_cmd({"cmd": "set_layers", "layers": list(args["layers"])})
+    if name == "add_live_layer":
+        layer = {
+            "id": str(args["id"]),
+            "kind": str(args["kind"]),
+            "placement": str(args.get("placement", "below")),
+            "color": str(args.get("color", "cyan")),
+            "opacity": float(args.get("opacity", 0.35)),
+            "intensity": float(args.get("intensity", 0.6)),
+            "speed": float(args.get("speed", 1.0)),
+            "blendMode": str(args.get("blendMode", "normal")),
+            "enabled": bool(args.get("enabled", True)),
+        }
+        return send_cmd({"cmd": "upsert_layer", "layer": layer})
+    if name == "remove_live_layer":
+        return send_cmd({"cmd": "remove_layer", "layerId": str(args["id"])})
+    if name == "clear_live_layers":
+        return send_cmd({"cmd": "clear_layers"})
     raise ValueError(f"Unknown tool: {name}")
 
 

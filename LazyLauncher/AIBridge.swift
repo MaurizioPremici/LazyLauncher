@@ -35,6 +35,28 @@ enum AIStrategy: String, Codable, CaseIterable, Identifiable {
     }
 }
 
+struct LiveLayer: Codable, Equatable, Identifiable {
+    var id: String
+    var kind: String                 // "noise" | "glitch" | "scanlines" | "tint" | "vignette" | "grid" | "flash"
+    var placement: String = "below"  // "below" | "above"
+    var color: String = "cyan"       // default/red/green/cyan/magenta/amber/gold/white/rainbow
+    var opacity: Double = 0.35       // 0.0 ... 1.0
+    var intensity: Double = 0.6      // 0.0 ... 1.0
+    var speed: Double = 1.0          // 0.0 ... 4.0
+    var blendMode: String = "normal" // "normal" | "screen" | "multiply" | "plusLighter"
+    var enabled: Bool = true
+
+    mutating func clamped() {
+        kind = kind.lowercased()
+        placement = (placement.lowercased() == "above") ? "above" : "below"
+        color = color.lowercased()
+        blendMode = blendMode.lowercased()
+        opacity = min(1.0, max(0.0, opacity))
+        intensity = min(1.0, max(0.0, intensity))
+        speed = min(4.0, max(0.0, speed))
+    }
+}
+
 struct LiveTuning: Codable, Equatable {
     var enemySpeedScale: Double = 1.0
     var spawnRateScale: Double = 1.0
@@ -54,6 +76,8 @@ struct LiveTuning: Codable, Equatable {
     var boltSizeScale: Double = 1.0
     var boltSpeedScale: Double = 1.0
     var multishotCount: Int = 1
+    // Dynamic live layer stack (replaces rigid single overlay!)
+    var layers: [LiveLayer] = []
 
     static let `default` = LiveTuning()
 
@@ -78,6 +102,7 @@ struct LiveTuning: Codable, Equatable {
         boltSizeScale     = try c.decodeIfPresent(Double.self, forKey: .boltSizeScale)     ?? 1.0
         boltSpeedScale    = try c.decodeIfPresent(Double.self, forKey: .boltSpeedScale)    ?? 1.0
         multishotCount    = try c.decodeIfPresent(Int.self,    forKey: .multishotCount)    ?? 1
+        layers            = try c.decodeIfPresent([LiveLayer].self, forKey: .layers)       ?? []
     }
 
     mutating func clamped() {
@@ -97,6 +122,7 @@ struct LiveTuning: Codable, Equatable {
         boltSizeScale     = min(3.0, max(0.5, boltSizeScale))
         boltSpeedScale    = min(2.5, max(0.5, boltSpeedScale))
         multishotCount    = min(5, max(1, multishotCount))
+        layers = layers.map { var l = $0; l.clamped(); return l }
     }
 
     func merged(with patch: LiveTuningPatch) -> LiveTuning {
@@ -118,6 +144,7 @@ struct LiveTuning: Codable, Equatable {
         if let v = patch.boltSizeScale     { copy.boltSizeScale = v }
         if let v = patch.boltSpeedScale    { copy.boltSpeedScale = v }
         if let v = patch.multishotCount    { copy.multishotCount = v }
+        if let v = patch.layers            { copy.layers = v }
         copy.clamped()
         return copy
     }
@@ -141,6 +168,7 @@ struct LiveTuningPatch: Codable {
     var boltSizeScale: Double?
     var boltSpeedScale: Double?
     var multishotCount: Int?
+    var layers: [LiveLayer]?
 }
 
 struct AIOpponentState: Codable, Equatable {
@@ -171,6 +199,9 @@ struct AIBridgeCommand: Codable {
     var strategy: String?
     var difficulty: Double?
     var aiAction: String?
+    var layer: LiveLayer?
+    var layerId: String?
+    var layers: [LiveLayer]?
 }
 
 struct AIBridgeState: Codable {
@@ -734,6 +765,35 @@ final class AIBridgeController: ObservableObject {
             if let patch = c.tuning {
                 applyTuningPatch(patch, stageOnly: true)
             }
+        case "set_layers":
+            if let ls = c.layers {
+                var patch = LiveTuningPatch()
+                patch.layers = ls
+                applyTuningPatch(patch, stageOnly: true)
+            }
+        case "upsert_layer":
+            if var l = c.layer {
+                l.clamped()
+                var next = tuning.layers
+                if let idx = next.firstIndex(where: { $0.id == l.id }) {
+                    next[idx] = l
+                } else {
+                    next.append(l)
+                }
+                var patch = LiveTuningPatch()
+                patch.layers = next
+                applyTuningPatch(patch, stageOnly: true)
+            }
+        case "remove_layer":
+            if let lid = c.layerId {
+                var patch = LiveTuningPatch()
+                patch.layers = tuning.layers.filter { $0.id != lid }
+                applyTuningPatch(patch, stageOnly: true)
+            }
+        case "clear_layers":
+            var patch = LiveTuningPatch()
+            patch.layers = []
+            applyTuningPatch(patch, stageOnly: true)
         case "set_ai_opponent":
             if !isPlayMode { mode = .play }
             if let s = c.strategy?.lowercased(), let strat = AIStrategy(rawValue: s) {

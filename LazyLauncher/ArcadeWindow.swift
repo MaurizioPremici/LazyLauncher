@@ -319,6 +319,13 @@ struct ArcadeHubView: View {
                             .allowsHitTesting(false)
                     }
 
+                    // Dynamic ABOVE-game live layers (clip strictly to game viewport!)
+                    let aboveLayers = bridge.tuning.layers.filter { $0.enabled && $0.placement == "above" }
+                    if !aboveLayers.isEmpty {
+                        LiveLayerStackView(layers: aboveLayers)
+                            .allowsHitTesting(false)
+                    }
+
                     if bridge.liveTintName != "none" {
                         bridge.liveTintColor
                             .opacity(0.24)
@@ -357,16 +364,27 @@ struct ArcadeHubView: View {
                     }
                 }
                 .background(Color.black)
+                .clipped()
             }
             .frame(minWidth: 380, minHeight: 404)
 
-            // External slim vertical WhatsApp-style chat BESIDE the game (never covers gameplay!)
+            // Compact floating Facebook Messenger-style chat anchored bottom-right
             if chatDocked {
-                MCPChatDrawer(onClose: {
-                    bridge.showingChat = false
-                })
-                .frame(width: ArcadeWindowController.chatWidth)
+                VStack {
+                    Spacer(minLength: 0)
+                    MCPChatDrawer(onClose: {
+                        bridge.showingChat = false
+                    })
+                    .frame(width: ArcadeWindowController.chatWidth, height: 344)
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.white.opacity(0.18), lineWidth: 1))
+                    .shadow(color: .black.opacity(0.55), radius: 10, x: -2, y: 2)
+                }
+                .padding(.trailing, 4)
+                .padding(.bottom, 4)
+                .frame(width: ArcadeWindowController.chatWidth + 8)
                 .frame(maxHeight: .infinity)
+                .background(Color.black.opacity(0.18))
             }
         }
         .background(Color.black)
@@ -593,7 +611,16 @@ struct ArcadeHubView: View {
                         }
                     )
                 } else {
-                    activeGameView
+                    ZStack {
+                        // Dynamic BELOW-game live layers (never block ship/enemy visibility!)
+                        let belowLayers = bridge.tuning.layers.filter { $0.enabled && $0.placement == "below" }
+                        if !belowLayers.isEmpty {
+                            LiveLayerStackView(layers: belowLayers)
+                                .allowsHitTesting(false)
+                        }
+                        activeGameView
+                    }
+                    .clipped()
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -760,6 +787,102 @@ private struct ArcadeHintBar: View {
             }
         }
         .padding(.horizontal, 10)
+    }
+}
+
+private struct LiveLayerStackView: View {
+    let layers: [LiveLayer]
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 24.0)) { timeline in
+            let t = timeline.date.timeIntervalSinceReferenceDate
+            ZStack {
+                ForEach(layers) { layer in
+                    layerView(layer, time: t)
+                        .opacity(layer.opacity)
+                        .blendMode(resolvedBlend(layer.blendMode))
+                        .allowsHitTesting(false)
+                }
+            }
+        }
+    }
+
+    private func resolvedBlend(_ name: String) -> BlendMode {
+        switch name.lowercased() {
+        case "screen":      return .screen
+        case "multiply":    return .multiply
+        case "pluslighter": return .plusLighter
+        default:            return .normal
+        }
+    }
+
+    @ViewBuilder
+    private func layerView(_ layer: LiveLayer, time: Double) -> some View {
+        let baseCol = AIBridgeController.shared.resolvedColor(named: layer.color, time: time * max(0.2, layer.speed), fallback: .cyan)
+        switch layer.kind {
+        case "tint":
+            baseCol
+        case "vignette":
+            RadialGradient(
+                colors: [.clear, baseCol.opacity(0.95 * layer.intensity)],
+                center: .center, startRadius: 40, endRadius: 270
+            )
+        case "flash":
+            let pulse = 0.5 + 0.5 * sin(time * 8.0 * max(0.2, layer.speed))
+            baseCol.opacity(pulse * layer.intensity)
+        case "grid":
+            Canvas { ctx, size in
+                let step: CGFloat = max(14, 34 - CGFloat(layer.intensity) * 14)
+                let scroll = CGFloat((time * 32.0 * layer.speed).truncatingRemainder(dividingBy: Double(step)))
+                var p = Path()
+                var x: CGFloat = 0
+                while x < size.width {
+                    p.move(to: CGPoint(x: x, y: 0)); p.addLine(to: CGPoint(x: x, y: size.height))
+                    x += step
+                }
+                var y: CGFloat = scroll
+                while y < size.height {
+                    p.move(to: CGPoint(x: 0, y: y)); p.addLine(to: CGPoint(x: size.width, y: y))
+                    y += step
+                }
+                ctx.stroke(p, with: .color(baseCol), lineWidth: 1.0)
+            }
+        case "scanlines":
+            Canvas { ctx, size in
+                let gap: CGFloat = max(2, 5 - CGFloat(layer.intensity) * 2)
+                var y: CGFloat = 0
+                while y < size.height {
+                    ctx.fill(Path(CGRect(x: 0, y: y, width: size.width, height: 1.2)), with: .color(baseCol))
+                    y += gap
+                }
+            }
+        case "noise":
+            Canvas { ctx, size in
+                let count = Int(90 + layer.intensity * 260)
+                var seed = UInt64(truncatingIfNeeded: Int(time * 24.0 * max(0.2, layer.speed)) &* 2654435761 &+ 97)
+                for _ in 0..<count {
+                    seed = seed &* 6364136223846793005 &+ 1442695040888963407
+                    let nx = CGFloat((seed >> 32) & 0xFFFF) / 65535.0 * size.width
+                    seed = seed &* 6364136223846793005 &+ 1442695040888963407
+                    let ny = CGFloat((seed >> 32) & 0xFFFF) / 65535.0 * size.height
+                    let sz = CGFloat(1.5 + (Double(seed & 0x3)) * 1.1)
+                    ctx.fill(Path(CGRect(x: nx, y: ny, width: sz, height: sz)), with: .color(baseCol))
+                }
+            }
+        case "glitch":
+            Canvas { ctx, size in
+                let slices = Int(4 + layer.intensity * 10)
+                let tick = Int(time * 14.0 * max(0.2, layer.speed))
+                for i in 0..<slices {
+                    let y = size.height * CGFloat(((i * 37 + tick * 19) % 94) + 3) / 100.0
+                    let h = CGFloat(1.5 + Double(i % 4) * 2.0) * CGFloat(0.6 + layer.intensity * 0.8)
+                    let shift = (i % 2 == 0 ? 1 : -1) * CGFloat(6 + (i % 5) * 5) * CGFloat(layer.intensity)
+                    ctx.fill(Path(CGRect(x: shift, y: y, width: size.width, height: h)), with: .color(baseCol))
+                }
+            }
+        default:
+            Color.clear
+        }
     }
 }
 
