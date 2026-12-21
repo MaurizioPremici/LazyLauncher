@@ -869,9 +869,7 @@ struct DeadWaveArcadeView: View {
         let wobble = sin(game.animTime * (z.kind == .wraith ? 3.5 : 6.5) + z.phase) * (z.kind == .wraith ? 5.0 : 3.5)
         let floatY: CGFloat = z.kind == .wraith ? CGFloat(sin(game.animTime * 4.0 + z.phase)) * 5 : 0
         return ZStack {
-            Image(z.kind.assetName)
-                .interpolation(.high)
-                .resizable()
+            LiveSpriteImage(name: z.kind.assetName, interpolation: .high)
                 .scaledToFit()
                 .frame(width: sz, height: sz)
                 .scaleEffect(x: facingLeft ? -1 : 1, y: 1)
