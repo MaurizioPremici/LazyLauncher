@@ -178,6 +178,10 @@ final class DeadWaveEngine: ObservableObject {
 
     var soundEnabled = false
     var isHoldingFire = false
+    @Published var aiDronePos = CGPoint(x: 92, y: 84)
+    @Published var aiLaserTarget: CGPoint? = nil
+    @Published var aiLaserTimer: Double = 0
+    private var aiFireCD: Double = 0.8
     private var fireCD: TimeInterval = 0
     private var spawnCD: TimeInterval = 0.25
     private var hitstopTimer: TimeInterval = 0
@@ -203,6 +207,7 @@ final class DeadWaveEngine: ObservableObject {
         if zombies.isEmpty && !isGameOver {
             if !restoreState() { reset() }
         }
+        registerAIHooks()
         timer = Timer.publish(every: 1.0 / 60.0, on: .main, in: .common).autoconnect().sink { [weak self] _ in self?.tick() }
         if kd == nil {
             kd = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
@@ -220,6 +225,53 @@ final class DeadWaveEngine: ObservableObject {
         saveState()
         timer?.cancel(); timer = nil; isHoldingFire = false
         if let kd { NSEvent.removeMonitor(kd); self.kd = nil }
+    }
+
+    private func registerAIHooks() {
+        let b = AIBridgeController.shared
+        b.stateProvider = { [weak self] in
+            guard let self else {
+                return AIBridgeState(updatedAt: Date().timeIntervalSince1970, isOpen: false, game: "Dead Wave", era: "", eraIndex: 0, score: 0, lives: 0, wave: 1, enemies: 0, bossActive: false, statusLine: "", liveGlitch: 0, liveTint: "none")
+            }
+            return AIBridgeState(updatedAt: Date().timeIntervalSince1970, isOpen: true, game: "Dead Wave",
+                                 era: "SUMI-E", eraIndex: 0, score: self.kills, lives: self.lives, wave: self.wave,
+                                 enemies: self.zombies.count, bossActive: self.zombies.contains { $0.kind == .boss },
+                                 statusLine: "THREAT \(self.threatPercent)%", liveGlitch: b.liveGlitchIntensity, liveTint: b.liveTintName)
+        }
+        b.onSpawnEnemy = { [weak self] kindStr in
+            guard let self else { return }
+            if kindStr == "boss" { self.spawnBoss(); return }
+            let k: ZombieKind
+            switch kindStr {
+            case "crawler": k = .crawler
+            case "bomber":  k = .bomber
+            case "wraith":  k = .wraith
+            case "brute":   k = .brute
+            case "runner":  k = .runner
+            default:        k = .walker
+            }
+            self.zombies.append(ZombieEntity(x: .random(in: 30...(Self.width - 30)), y: 26, kind: k, hp: k.maxHP))
+        }
+        b.onDropItem = { [weak self] kindStr in
+            guard let self else { return }
+            if kindStr == "heal" { self.lives = min(3, self.lives + 1); self.popTexts.append(PopText(x: self.center.x, y: 80, text: "AI +1♥", color: .green)) }
+            else if kindStr == "slowmo" || kindStr == "emp" { self.slowMoTimer = 5.0; self.popTexts.append(PopText(x: self.center.x, y: 80, text: "AI SLOW-MO!", color: .cyan)) }
+        }
+        b.onAIAction = { [weak self] action in
+            guard let self else { return }
+            switch action {
+            case "burst":
+                self.aiFireCD = 0
+                self.popTexts.append(PopText(x: self.aiDronePos.x, y: max(20, self.aiDronePos.y - 14), text: "AI BURST!", color: .cyan))
+            case "rush":
+                self.spawnZombie(); self.spawnZombie()
+                self.popTexts.append(PopText(x: self.center.x, y: 54, text: "AI RUSH!", color: Color(red: 1.0, green: 0.28, blue: 0.72)))
+            case "glitch":
+                b.execute(AIBridgeCommand(cmd: "set_glitch", intensity: 0.55, tint: "magenta"))
+            default:
+                break
+            }
+        }
     }
 
     func saveState() {
@@ -269,10 +321,39 @@ final class DeadWaveEngine: ObservableObject {
         }
     }
 
+    struct HeroPoseSpec {
+        let asset: String
+        let flipX: Bool
+        let muzzleOffset: CGPoint
+    }
+
+    /// True 8-directional 2.5D upright perspective poses (feet ALWAYS planted firmly on the floor!)
+    /// with pixel-verified shotgun barrel coordinates inside the 102×106 `.scaledToFit()` frame.
+    func activeHeroPose() -> HeroPoseSpec {
+        let dx = Double(crosshair.x - center.x)
+        let dy = Double(crosshair.y - center.y)
+        let deg = atan2(dy, dx) * 180.0 / .pi
+        var oct = Int((deg / 45.0).rounded()) // -4..+4
+        if oct == -4 { oct = 4 }
+        switch oct {
+        case 0:  return HeroPoseSpec(asset: "dw_survivor",    flipX: false, muzzleOffset: CGPoint(x:  48.86, y: -31.02)) // E   (0°)
+        case 1:  return HeroPoseSpec(asset: "dw_survivor_se", flipX: false, muzzleOffset: CGPoint(x:  35.82, y:   1.30)) // SE  (+45°)
+        case 2:  return HeroPoseSpec(asset: "dw_survivor_s",  flipX: false, muzzleOffset: CGPoint(x:   1.57, y:   3.71)) // S   (+90°)
+        case 3:  return HeroPoseSpec(asset: "dw_survivor_se", flipX: true,  muzzleOffset: CGPoint(x: -35.82, y:   1.30)) // SW  (+135°)
+        case 4:  return HeroPoseSpec(asset: "dw_survivor",    flipX: true,  muzzleOffset: CGPoint(x: -48.86, y: -31.02)) // W   (180°)
+        case -3: return HeroPoseSpec(asset: "dw_survivor_ne", flipX: true,  muzzleOffset: CGPoint(x: -40.99, y: -50.10)) // NW  (-135°)
+        case -2: return HeroPoseSpec(asset: "dw_survivor_n",  flipX: false, muzzleOffset: CGPoint(x:   8.36, y: -53.00)) // N   (-90°)
+        case -1: return HeroPoseSpec(asset: "dw_survivor_ne", flipX: false, muzzleOffset: CGPoint(x:  40.99, y: -50.10)) // NE  (-45°)
+        default: return HeroPoseSpec(asset: "dw_survivor",    flipX: false, muzzleOffset: CGPoint(x:  48.86, y: -31.02))
+        }
+    }
+
     func gunBarrelTip() -> CGPoint {
-        let ang = atan2(crosshair.y - center.y, crosshair.x - center.x)
-        return CGPoint(x: center.x + playerKickOffset.x + CGFloat(cos(ang)) * 28,
-                       y: center.y + playerKickOffset.y + CGFloat(sin(ang)) * 16 - 2)
+        let pose = activeHeroPose()
+        return CGPoint(
+            x: center.x + playerKickOffset.x + pose.muzzleOffset.x,
+            y: center.y + playerKickOffset.y + pose.muzzleOffset.y
+        )
     }
 
     func shoot(at pt: CGPoint) {
@@ -492,6 +573,7 @@ final class DeadWaveEngine: ObservableObject {
         let now = Date()
         let dt = min(now.timeIntervalSince(last), 0.04)
         last = now
+        if AIBridgeController.shared.isPaused { return }
         animTime += dt
         let dtF = CGFloat(dt)
 
@@ -507,10 +589,13 @@ final class DeadWaveEngine: ObservableObject {
         playerKickOffset.x *= 0.78
         playerKickOffset.y *= 0.78
 
+        let bridge = AIBridgeController.shared
+        let tune = bridge.tuning
+
         fireCD = max(0, fireCD - dt)
         if isHoldingFire && fireCD <= 0 && !isGameOver {
             shoot(at: crosshair)
-            fireCD = 0.09
+            fireCD = max(0.03, 0.09 * tune.fireCooldownScale)
         }
 
         splats = splats.compactMap {
@@ -537,15 +622,55 @@ final class DeadWaveEngine: ObservableObject {
 
         guard !isGameOver else { return }
 
-        let maxZombies = min(20, 8 + Int(heatFactor * 4))
+        let maxZombies = max(2, min(32, 8 + Int(heatFactor * 4) + tune.maxEnemiesBonus))
         spawnCD -= dt
         if spawnCD <= 0 && zombies.count < maxZombies {
             spawnZombie()
-            spawnCD = max(0.55, 1.42 - heatFactor * 0.25)
+            spawnCD = max(0.28, (1.42 - heatFactor * 0.25) / max(0.3, tune.spawnRateScale))
+        }
+
+        // Hybrid 60 FPS AI Rival Drone in MCP PLAY mode
+        if aiLaserTimer > 0 { aiLaserTimer = max(0, aiLaserTimer - dt) }
+        if bridge.isPlayMode {
+            let orbitSpeed = (bridge.aiOpponent.strategy == .aggressive ? 1.55 : (bridge.aiOpponent.strategy == .chaotic ? 2.15 : 1.05))
+            let radX: CGFloat = 152
+            let radY: CGFloat = 104
+            aiDronePos = CGPoint(
+                x: center.x + CGFloat(cos(animTime * orbitSpeed)) * radX,
+                y: center.y - 24 + CGFloat(sin(animTime * orbitSpeed * 1.4)) * radY
+            )
+            aiFireCD -= dt
+            let baseCD: Double = {
+                switch bridge.aiOpponent.strategy {
+                case .aggressive: return 0.62
+                case .chaotic:    return 0.50
+                case .defensive:  return 1.05
+                case .balanced:   return 0.80
+                }
+            }()
+            if aiFireCD <= 0, let targetIdx = zombies.indices.min(by: {
+                hypot(zombies[$0].x - aiDronePos.x, zombies[$0].y - aiDronePos.y) <
+                hypot(zombies[$1].x - aiDronePos.x, zombies[$1].y - aiDronePos.y)
+            }) {
+                let targetPos = CGPoint(x: zombies[targetIdx].x, y: zombies[targetIdx].y)
+                aiLaserTarget = targetPos
+                aiLaserTimer = 0.16
+                let dmg = bridge.aiOpponent.difficulty >= 0.72 ? 2 : 1
+                zombies[targetIdx].hp -= dmg
+                zombies[targetIdx].hitFlash = 0.14
+                if zombies[targetIdx].hp <= 0 {
+                    let pts = max(10, zombies[targetIdx].kind.maxHP * 15)
+                    bridge.recordAIScore(pts)
+                    spawnSplat(at: targetPos, color: .cyan, count: 10)
+                    popTexts.append(PopText(x: targetPos.x, y: targetPos.y - 10, text: "AI +\(pts)", color: .cyan))
+                    zombies.remove(at: targetIdx)
+                }
+                aiFireCD = max(0.24, baseCD / max(0.35, bridge.aiOpponent.difficulty))
+            }
         }
 
         let slowFactor: CGFloat = slowMoTimer > 0 ? 0.38 : 1.0
-        let speedScale = (1.0 + CGFloat(heatFactor * 0.12)) * slowFactor
+        let speedScale = (1.0 + CGFloat(heatFactor * 0.12)) * slowFactor * CGFloat(tune.enemySpeedScale)
         var surviving: [ZombieEntity] = []
         for var z in zombies {
             if z.hitFlash > 0 { z.hitFlash = max(0, z.hitFlash - dt) }
@@ -563,12 +688,15 @@ final class DeadWaveEngine: ObservableObject {
             z.x += moveX; z.y += moveY
             if d < 24 {
                 if invulnTimer <= 0 {
-                    lives -= 1; streak = 0; invulnTimer = 1.25
+                    invulnTimer = 1.25
                     triggerFlash(.red, alpha: 0.48)
                     shake = 7.0
                     spawnSplat(at: center, color: .red, count: 18)
                     if soundEnabled { NSSound(named: .init("Basso"))?.play() }
-                    if lives <= 0 { isGameOver = true }
+                    if !AIBridgeController.shared.isGodMode {
+                        lives -= 1; streak = 0
+                        if lives <= 0 { isGameOver = true }
+                    }
                 }
             } else {
                 surviving.append(z)
@@ -638,28 +766,27 @@ struct DeadWaveArcadeView: View {
             // Back monsters
             ForEach(game.zombies.filter { $0.y <= DeadWaveEngine.height / 2 }) { z in zombieSpriteView(z) }
 
-            // Directional shot cone, tracers, muzzle rings
+            // Protagonist survivor: 8-directional 2.5D upright poses (feet ALWAYS planted on ground!)
+            let showHero = game.invulnTimer <= 0 || Int(game.animTime * 20) % 2 == 0
+            if showHero {
+                let pose = game.activeHeroPose()
+                LiveSpriteImage(name: pose.asset, interpolation: .high)
+                    .scaledToFit()
+                    .frame(width: 102, height: 106)
+                    .scaleEffect(x: pose.flipX ? -1 : 1, y: 1)
+                    .shadow(color: Color(red: 0.92, green: 0.16, blue: 0.56).opacity(0.35), radius: 8)
+                    .position(x: game.center.x + game.playerKickOffset.x + sx,
+                              y: game.center.y + game.playerKickOffset.y + sy)
+                    .allowsHitTesting(false)
+            }
+
+            // Directional shot cone, tracers, muzzle rings rendered IN FRONT of hero so South (+90°) shots are never hidden behind skirt!
             Canvas { ctx, _ in
                 var c = ctx; c.translateBy(x: sx, y: sy)
                 drawShotBlast(ctx: c)
             }
             .frame(width: DeadWaveEngine.width, height: DeadWaveEngine.height)
             .allowsHitTesting(false)
-
-            // Protagonist survivor with physical recoil kick & invuln blink
-            let showHero = game.invulnTimer <= 0 || Int(game.animTime * 20) % 2 == 0
-            if showHero {
-                Image("dw_survivor")
-                    .interpolation(.high)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(width: 102, height: 106)
-                    .scaleEffect(x: game.crosshair.x < DeadWaveEngine.width / 2 ? -1 : 1, y: 1)
-                    .shadow(color: Color(red: 0.92, green: 0.16, blue: 0.56).opacity(0.35), radius: 8)
-                    .position(x: game.center.x + game.playerKickOffset.x + sx,
-                              y: game.center.y + game.playerKickOffset.y + sy)
-                    .allowsHitTesting(false)
-            }
 
             // Front monsters
             ForEach(game.zombies.filter { $0.y > DeadWaveEngine.height / 2 }) { z in zombieSpriteView(z) }
@@ -825,9 +952,23 @@ struct DeadWaveArcadeView: View {
                 ctx.stroke(p, with: .color(col.opacity(a)), style: StrokeStyle(lineWidth: k == 0 ? 3.2 : 1.9, lineCap: .round))
             }
         }
+        if AIBridgeController.shared.isPlayMode {
+            let d = game.aiDronePos
+            let cyan = Color(red: 0.18, green: 0.90, blue: 1.0)
+            if game.aiLaserTimer > 0, let tgt = game.aiLaserTarget {
+                var lp = Path(); lp.move(to: d); lp.addLine(to: tgt)
+                ctx.stroke(lp, with: .color(cyan.opacity(0.45)), style: StrokeStyle(lineWidth: 5, lineCap: .round))
+                ctx.stroke(lp, with: .color(.white.opacity(0.95)), style: StrokeStyle(lineWidth: 1.8, lineCap: .round))
+            }
+            ctx.fill(Path(ellipseIn: CGRect(x: d.x - 10, y: d.y - 10, width: 20, height: 20)), with: .color(cyan.opacity(0.24)))
+            ctx.stroke(Path(ellipseIn: CGRect(x: d.x - 7, y: d.y - 7, width: 14, height: 14)), with: .color(cyan), lineWidth: 1.8)
+            ctx.fill(Path(ellipseIn: CGRect(x: d.x - 2.5, y: d.y - 2.5, width: 5, height: 5)), with: .color(.white))
+            ctx.draw(Text("AI").font(.system(size: 7.5, weight: .black, design: .monospaced)).foregroundColor(cyan),
+                     at: CGPoint(x: d.x, y: d.y - 13))
+        }
         if game.muzzleFlash > 0 {
             let tip = game.gunBarrelTip()
-            let ang = atan2(game.crosshair.y - game.center.y, game.crosshair.x - game.center.x)
+            let ang = atan2(game.crosshair.y - tip.y, game.crosshair.x - tip.x)
             var fc = ctx
             fc.translateBy(x: tip.x, y: tip.y)
             fc.rotate(by: .radians(ang))

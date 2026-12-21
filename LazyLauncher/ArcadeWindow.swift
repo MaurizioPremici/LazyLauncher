@@ -42,6 +42,34 @@ enum ArcadeGameKind: String, CaseIterable, Identifiable {
         case .harmonies: return "waveform.circle"
         }
     }
+
+    var cartTag: String {
+        switch self {
+        case .invaders:  return "ARCADE 78"
+        case .deadWave:  return "SUMI-E"
+        case .glitchZ:   return "13 ERAS"
+        case .doom:      return "3D RAIL"
+        case .soulWash:  return "12 JOBS"
+        case .sniper:    return "OPTIC"
+        case .smash:     return "PHYSICS"
+        case .turret:    return "360° DEF"
+        case .harmonies: return "AMBIENT"
+        }
+    }
+
+    var accent: Color {
+        switch self {
+        case .invaders:  return Color(red: 0.22, green: 1.0, blue: 0.30)
+        case .deadWave:  return Color(red: 1.0, green: 0.22, blue: 0.34)
+        case .glitchZ:   return Color(red: 0.66, green: 0.90, blue: 0.14)
+        case .doom:      return Color(red: 1.0, green: 0.56, blue: 0.12)
+        case .soulWash:  return Color(red: 0.36, green: 0.92, blue: 1.0)
+        case .sniper:    return Color(red: 0.24, green: 0.98, blue: 0.64)
+        case .smash:     return Color(red: 0.98, green: 0.28, blue: 0.68)
+        case .turret:    return Color(red: 0.98, green: 0.92, blue: 0.20)
+        case .harmonies: return Color(red: 0.66, green: 0.48, blue: 1.0)
+        }
+    }
 }
 
 @MainActor
@@ -66,7 +94,7 @@ final class ArcadeWindowController: NSObject, NSWindowDelegate {
             let hosting = NSHostingController(rootView: view)
             let p = NSPanel(
                 contentRect: NSRect(origin: .zero, size: Self.defaultSize),
-                styleMask: [.titled, .fullSizeContentView, .resizable, .nonactivatingPanel],
+                styleMask: [.titled, .fullSizeContentView, .resizable],
                 backing: .buffered,
                 defer: false
             )
@@ -76,11 +104,12 @@ final class ArcadeWindowController: NSObject, NSWindowDelegate {
             p.standardWindowButton(.miniaturizeButton)?.isHidden = true
             p.standardWindowButton(.zoomButton)?.isHidden = true
             p.isMovableByWindowBackground = false
+            p.hidesOnDeactivate = false
             p.backgroundColor = .clear
             p.isOpaque = false
             p.hasShadow = true
             p.minSize = NSSize(width: 380, height: 404)
-            p.maxSize = NSSize(width: 1120, height: 1180)
+            p.maxSize = NSSize(width: 1800, height: 1200)
             p.level = .floating
             p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
             p.appearance = NSAppearance(named: .darkAqua)
@@ -126,12 +155,12 @@ final class ArcadeWindowController: NSObject, NSWindowDelegate {
         }
 
         isVisible = true
-        ArcadeHubState.shared.selectedGame = .invaders
         ArcadeHubState.shared.isActive = true
+        ArcadeHubState.shared.showingMenu = (game == nil)
         ArcadeHubState.shared.glitchID &+= 1
+        AIBridgeController.shared.start()
         panel.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
-        installOutsideClickMonitor()
     }
 
     func beginDrag() {
@@ -147,21 +176,46 @@ final class ArcadeWindowController: NSObject, NSWindowDelegate {
         panel.setFrame(NSRect(origin: origin, size: Self.defaultSize), display: true, animate: true)
     }
 
+    static let chatWidth: CGFloat = 256
+    private var chatExtraWidth: CGFloat = 0
+
+    func setChatOpen(_ open: Bool) {
+        guard let panel else { return }
+        let wantExtra = open ? Self.chatWidth : 0
+        guard wantExtra != chatExtraWidth else { return }
+        let delta = wantExtra - chatExtraWidth
+        chatExtraWidth = wantExtra
+        var frame = panel.frame
+        frame.size.width += delta
+        if let vf = (panel.screen ?? NSScreen.main)?.visibleFrame {
+            if frame.maxX > vf.maxX - 8 {
+                frame.origin.x = max(vf.minX + 8, vf.maxX - 8 - frame.size.width)
+            }
+        }
+        panel.setFrame(frame, display: true, animate: true)
+    }
+
     func hide() {
+        chatExtraWidth = 0
+        ArcadeHubState.shared.isActive = false
+        AIBridgeController.shared.showingChat = false
         saveFrame()
         isVisible = false
-        ArcadeHubState.shared.isActive = false
+        AIBridgeController.shared.stop()
         removeOutsideClickMonitor()
         panel?.orderOut(nil)
     }
 
-    func windowDidResignKey(_ notification: Notification) { hide() }
+    // Keep panel open while moving between games, chat, or MCP tool calls.
+    func windowDidResignKey(_ notification: Notification) { saveFrame() }
     func windowDidMove(_ notification: Notification) { saveFrame() }
     func windowDidResize(_ notification: Notification) { saveFrame() }
 
     private func saveFrame() {
         guard let panel, isVisible else { return }
-        UserDefaults.standard.set(NSStringFromRect(panel.frame), forKey: Self.frameKey)
+        var r = panel.frame
+        r.size.width = max(360, r.size.width - chatExtraWidth)
+        UserDefaults.standard.set(NSStringFromRect(r), forKey: Self.frameKey)
     }
 
     private func loadSavedFrame() -> NSRect? {
@@ -199,6 +253,7 @@ final class ArcadeHubState: ObservableObject {
     static let shared = ArcadeHubState()
     @Published var selectedGame: ArcadeGameKind = .invaders
     @Published var isActive: Bool = false
+    @Published var showingMenu: Bool = true
     @Published var soundEnabled: Bool = false
     @Published var glitchID: Int = 0
     @Published var tvShake: CGFloat = 0
@@ -217,6 +272,7 @@ final class ArcadeHubState: ObservableObject {
 
 struct ArcadeHubView: View {
     @ObservedObject private var hub = ArcadeHubState.shared
+    @ObservedObject private var bridge = AIBridgeController.shared
     let onClose: () -> Void
     @State private var beamProgress: CGFloat = 1.0
     @State private var staticPhase: CGFloat = 0
@@ -229,55 +285,113 @@ struct ArcadeHubView: View {
     private let staticTimer = Timer.publish(every: 1.0 / 30.0, on: .main, in: .common).autoconnect()
 
     var body: some View {
-        GeometryReader { geo in
-            let baseW: CGFloat = 484
-            let baseH: CGFloat = 514
-            let scale = min(geo.size.width / baseW, geo.size.height / baseH)
+        let chatDocked = bridge.isEnabled && bridge.showingChat
+        HStack(spacing: 0) {
+            GeometryReader { geo in
+                let baseW: CGFloat = 484
+                let baseH: CGFloat = 514
+                let scale = min(geo.size.width / baseW, geo.size.height / baseH)
 
-            ZStack {
-                Color.black
-                hubContent(baseW: baseW, baseH: baseH)
-                    .scaleEffect(scale)
-                    .offset(x: glitchJitter, y: glitchY)
-                    .frame(width: geo.size.width, height: geo.size.height)
+                ZStack {
+                    Color.black
+                    hubContent(baseW: baseW, baseH: baseH)
+                        .scaleEffect(scale)
+                        .offset(x: glitchJitter, y: glitchY)
+                        .frame(width: geo.size.width, height: geo.size.height)
 
-                if staticPhase > 0.01, let noise = staticFrame {
-                    Image(decorative: noise, scale: 1.0, orientation: .up)
-                        .interpolation(.none)
-                        .resizable()
-                        .opacity(Double(staticPhase))
+                    if staticPhase > 0.01, let noise = staticFrame {
+                        Image(decorative: noise, scale: 1.0, orientation: .up)
+                            .interpolation(.none)
+                            .resizable()
+                            .opacity(Double(staticPhase))
+                            .allowsHitTesting(false)
+                        LinearGradient(
+                            colors: [.clear, Color.black.opacity(0.45 * Double(staticPhase)), .clear],
+                            startPoint: .top, endPoint: .bottom
+                        )
+                        .frame(height: geo.size.height * 0.22)
+                        .offset(y: (humY - 0.5) * geo.size.height)
                         .allowsHitTesting(false)
-                    LinearGradient(
-                        colors: [.clear, Color.black.opacity(0.45 * Double(staticPhase)), .clear],
-                        startPoint: .top, endPoint: .bottom
-                    )
-                    .frame(height: geo.size.height * 0.22)
-                    .offset(y: (humY - 0.5) * geo.size.height)
-                    .allowsHitTesting(false)
-                }
+                    }
 
-                if glitchPhase > 0.01 {
-                    GlitchOverlay(phase: glitchPhase)
-                        .allowsHitTesting(false)
-                }
+                    if glitchPhase > 0.01 || bridge.liveGlitchIntensity > 0.02 {
+                        GlitchOverlay(phase: max(glitchPhase, CGFloat(bridge.liveGlitchIntensity)))
+                            .allowsHitTesting(false)
+                    }
 
-                if beamProgress < 0.99 {
-                    Color.black.allowsHitTesting(false)
-                    Rectangle()
-                        .fill(Color.white)
-                        .frame(width: geo.size.width * min(1, beamProgress * 3.0), height: max(2.5, geo.size.height * beamProgress))
-                        .shadow(color: Color(red: 0.72, green: 0.94, blue: 1.0), radius: 10)
+                    if bridge.liveTintName != "none" {
+                        bridge.liveTintColor
+                            .opacity(0.24)
+                            .blendMode(.multiply)
+                            .allowsHitTesting(false)
+                    }
+
+                    // Subtle toast pill near bottom-right when AI finishes or starts typing while chat is closed
+                    if bridge.isEnabled, let toast = bridge.statusToast, !bridge.showingChat {
+                        VStack {
+                            Spacer()
+                            HStack {
+                                Spacer()
+                                Text(toast)
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundColor(.white)
+                                    .padding(.horizontal, 11)
+                                    .padding(.vertical, 5)
+                                    .background(Color(red: 0.14, green: 0.78, blue: 0.40))
+                                    .clipShape(Capsule())
+                                    .shadow(color: .black.opacity(0.45), radius: 5)
+                                    .padding(.trailing, 14)
+                                    .padding(.bottom, 34)
+                            }
+                        }
                         .allowsHitTesting(false)
+                    }
+
+                    if beamProgress < 0.99 {
+                        Color.black.allowsHitTesting(false)
+                        Rectangle()
+                            .fill(Color.white)
+                            .frame(width: geo.size.width * min(1, beamProgress * 3.0), height: max(2.5, geo.size.height * beamProgress))
+                            .shadow(color: Color(red: 0.72, green: 0.94, blue: 1.0), radius: 10)
+                            .allowsHitTesting(false)
+                    }
                 }
+                .background(Color.black)
             }
-            .background(Color.black)
-            .overlay(RoundedRectangle(cornerRadius: 14).stroke(
-                glitchPhase > 0.25 ? Color(red: 0.16, green: 0.96, blue: 1.0).opacity(0.85) : Color.white.opacity(0.22),
-                lineWidth: glitchPhase > 0.25 ? 1.8 : 1.2
-            ))
-            .clipShape(RoundedRectangle(cornerRadius: 14))
+            .frame(minWidth: 380, minHeight: 404)
+
+            // External slim vertical WhatsApp-style chat BESIDE the game (never covers gameplay!)
+            if chatDocked {
+                MCPChatDrawer(onClose: {
+                    bridge.showingChat = false
+                })
+                .frame(width: ArcadeWindowController.chatWidth)
+                .frame(maxHeight: .infinity)
+            }
         }
-        .frame(minWidth: 380, minHeight: 404)
+        .background(Color.black)
+        .overlay(alignment: .bottomTrailing) {
+            Canvas { ctx, size in
+                var p = Path()
+                for i in 0..<3 {
+                    let off = CGFloat(i) * 4.5 + 3
+                    p.move(to: CGPoint(x: size.width - off, y: size.height - 2))
+                    p.addLine(to: CGPoint(x: size.width - 2, y: size.height - off))
+                }
+                ctx.stroke(p, with: .color(Color.white.opacity(0.42)), lineWidth: 1.2)
+            }
+            .frame(width: 18, height: 18)
+            .padding(3)
+            .allowsHitTesting(false)
+        }
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(
+            glitchPhase > 0.25 ? Color(red: 0.16, green: 0.96, blue: 1.0).opacity(0.85) : Color.white.opacity(0.22),
+            lineWidth: glitchPhase > 0.25 ? 1.8 : 1.2
+        ))
+        .clipShape(RoundedRectangle(cornerRadius: 14))
+        .onChange(of: chatDocked) { _, isOpen in
+            ArcadeWindowController.shared.setChatOpen(isOpen)
+        }
         .onReceive(staticTimer) { _ in
             if staticPhase > 0.01 {
                 staticTick &+= 1
@@ -286,7 +400,10 @@ struct ArcadeHubView: View {
             }
         }
         .onChange(of: hub.glitchID) { _, _ in triggerOpenSequence() }
-        .onAppear { triggerOpenSequence() }
+        .onAppear {
+            triggerOpenSequence()
+            if chatDocked { ArcadeWindowController.shared.setChatOpen(true) }
+        }
     }
 
     private func hubContent(baseW: CGFloat, baseH: CGFloat) -> some View {
@@ -314,14 +431,17 @@ struct ArcadeHubView: View {
                     .buttonStyle(.plain)
 
                     HStack(spacing: 5) {
-                        Image(systemName: hub.selectedGame.symbol)
-                        Text(hub.selectedGame.rawValue)
+                        Image(systemName: hub.showingMenu ? "square.grid.3x3.fill" : hub.selectedGame.symbol)
+                        Text(hub.showingMenu ? "SELECT CART" : hub.selectedGame.rawValue)
                     }
                     .font(.system(size: 11, weight: .bold, design: .monospaced))
                     .foregroundColor(.black)
-                    .frame(width: 124, height: 26)
+                    .frame(width: 108, height: 26)
                     .background(Color(red: 0.22, green: 0.98, blue: 0.28))
                     .cornerRadius(7)
+                    .onTapGesture(count: 1) {
+                        hub.showingMenu.toggle()
+                    }
                     .onTapGesture(count: 2) { ArcadeWindowController.shared.resetFrame() }
                     .gesture(DragGesture(minimumDistance: 2).onChanged { _ in ArcadeWindowController.shared.beginDrag() })
 
@@ -330,13 +450,89 @@ struct ArcadeHubView: View {
                         .contentShape(Rectangle())
                         .gesture(DragGesture(minimumDistance: 2).onChanged { _ in ArcadeWindowController.shared.beginDrag() })
 
-                    Text("100% MOUSE")
-                        .font(.system(size: 8.5, weight: .bold, design: .monospaced))
-                        .foregroundColor(.white.opacity(0.45))
+                    // Compact live Pause/Play toggle while MCP EDITING is ON
+                    if bridge.isEditingMode {
+                        Button { bridge.isPaused.toggle() } label: {
+                            Image(systemName: bridge.isPaused ? "play.fill" : "pause.fill")
+                                .font(.system(size: 8.8, weight: .bold))
+                                .foregroundColor(bridge.isPaused ? .black : .yellow)
+                                .frame(width: 22, height: 22)
+                                .background(bridge.isPaused ? Color.yellow : Color.yellow.opacity(0.14))
+                                .overlay(RoundedRectangle(cornerRadius: 4).stroke(Color.yellow.opacity(0.55), lineWidth: 1))
+                                .cornerRadius(4)
+                        }
+                        .buttonStyle(.plain)
+                        .help(bridge.isPaused ? "Riprendi il gioco" : "Metti in pausa mentre l'AI modifica")
+                    }
+
+                    // Always-visible Chat button whenever EDIT or PLAY is active
+                    if bridge.isEnabled {
+                        Button {
+                            bridge.showingChat.toggle()
+                            if bridge.showingChat { bridge.unreadChatCount = 0 }
+                        } label: {
+                            ZStack(alignment: .topTrailing) {
+                                Image(systemName: bridge.aiTyping ? "ellipsis.bubble.fill" : "bubble.left.and.bubble.right.fill")
+                                    .font(.system(size: 10, weight: .bold))
+                                    .foregroundColor(.white)
+                                    .frame(width: 24, height: 22)
+                                    .background(bridge.showingChat ? Color(red: 0.14, green: 0.78, blue: 0.40) : Color(red: 0.14, green: 0.78, blue: 0.40).opacity(0.28))
+                                    .overlay(RoundedRectangle(cornerRadius: 4).stroke(Color(red: 0.14, green: 0.78, blue: 0.40).opacity(0.75), lineWidth: 1))
+                                    .cornerRadius(4)
+                                if bridge.unreadChatCount > 0 {
+                                    Circle()
+                                        .fill(Color.red)
+                                        .frame(width: 7, height: 7)
+                                        .offset(x: 2, y: -2)
+                                }
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .help("Apri/Chiudi AI Chat laterale")
+                    }
+
+                    // Dual MCP mode pills: EDIT (live 0-rebuild) & PLAY (VS AI opponent)
+                    Button { bridge.toggleMode(.editing) } label: {
+                        HStack(spacing: 3) {
+                            Circle()
+                                .fill(bridge.isEditingMode ? Color(red: 0.98, green: 0.74, blue: 0.18) : Color.white.opacity(0.28))
+                                .frame(width: 5.5, height: 5.5)
+                            Text("EDIT")
+                                .font(.system(size: 8.2, weight: .black, design: .monospaced))
+                                .foregroundColor(bridge.isEditingMode ? Color(red: 0.98, green: 0.74, blue: 0.18) : .white.opacity(0.55))
+                        }
                         .padding(.horizontal, 6)
-                        .padding(.vertical, 3)
-                        .background(Color.white.opacity(0.06))
+                        .padding(.vertical, 4)
+                        .background(bridge.isEditingMode ? Color(red: 0.98, green: 0.74, blue: 0.18).opacity(0.16) : Color.white.opacity(0.07))
+                        .overlay(RoundedRectangle(cornerRadius: 4).stroke(
+                            bridge.isEditingMode ? Color(red: 0.98, green: 0.74, blue: 0.18).opacity(0.65) : Color.white.opacity(0.12),
+                            lineWidth: 1
+                        ))
                         .cornerRadius(4)
+                    }
+                    .buttonStyle(.plain)
+                    .help("MCP EDITING: anteprima live 0 rebuild + God Mode + Salva & Compila")
+
+                    Button { bridge.toggleMode(.play) } label: {
+                        HStack(spacing: 3) {
+                            Circle()
+                                .fill(bridge.isPlayMode ? Color(red: 0.18, green: 0.90, blue: 1.0) : Color.white.opacity(0.28))
+                                .frame(width: 5.5, height: 5.5)
+                            Text("PLAY")
+                                .font(.system(size: 8.2, weight: .black, design: .monospaced))
+                                .foregroundColor(bridge.isPlayMode ? Color(red: 0.18, green: 0.90, blue: 1.0) : .white.opacity(0.55))
+                        }
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 4)
+                        .background(bridge.isPlayMode ? Color(red: 0.18, green: 0.90, blue: 1.0).opacity(0.16) : Color.white.opacity(0.07))
+                        .overlay(RoundedRectangle(cornerRadius: 4).stroke(
+                            bridge.isPlayMode ? Color(red: 0.18, green: 0.90, blue: 1.0).opacity(0.65) : Color.white.opacity(0.12),
+                            lineWidth: 1
+                        ))
+                        .cornerRadius(4)
+                    }
+                    .buttonStyle(.plain)
+                    .help("MCP PLAY: sfida l'AI come secondo giocatore/avversario")
 
                     Button { hub.soundEnabled.toggle() } label: {
                         Image(systemName: hub.soundEnabled ? "speaker.wave.2.fill" : "speaker.slash.fill")
@@ -362,8 +558,11 @@ struct ArcadeHubView: View {
                 // Equal-width fixed tab strip so buttons NEVER shift
                 HStack(spacing: 4) {
                     ForEach(ArcadeGameKind.allCases) { kind in
-                        let isOn = hub.selectedGame == kind
-                        Button { hub.selectedGame = kind } label: {
+                        let isOn = !hub.showingMenu && hub.selectedGame == kind
+                        Button {
+                            hub.selectedGame = kind
+                            hub.showingMenu = false
+                        } label: {
                             Text(kind.shortLabel)
                                 .font(.system(size: 9.2, weight: .bold, design: .monospaced))
                                 .foregroundColor(isOn ? .black : .white.opacity(0.8))
@@ -379,10 +578,27 @@ struct ArcadeHubView: View {
             .padding(.horizontal, 12)
             .padding(.top, 10)
 
-            activeGameView
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .padding(.horizontal, 10)
-                .padding(.bottom, 10)
+            Group {
+                if hub.showingMenu {
+                    RetroCartridgeMenu(
+                        selected: hub.selectedGame,
+                        mcpEnabled: $bridge.isEnabled,
+                        soundEnabled: $hub.soundEnabled,
+                        onSelect: { kind in
+                            hub.selectedGame = kind
+                            hub.showingMenu = false
+                        },
+                        onReplayIntro: {
+                            triggerOpenSequence()
+                        }
+                    )
+                } else {
+                    activeGameView
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding(.horizontal, 10)
+            .padding(.bottom, 10)
         }
         .frame(width: baseW, height: baseH)
         .background(Color.black)
@@ -430,6 +646,7 @@ struct ArcadeHubView: View {
         let all = ArcadeGameKind.allCases
         guard let idx = all.firstIndex(of: hub.selectedGame) else { return }
         hub.selectedGame = all[(idx + delta + all.count) % all.count]
+        hub.showingMenu = false
     }
 
     @ViewBuilder
@@ -477,12 +694,73 @@ private enum StaticNoiseGenerator {
 }
 
 func arcadeHint(_ text: String, onReset: @escaping () -> Void) -> some View {
-    HStack {
-        Text(text).font(.system(size: 8.5, weight: .bold, design: .monospaced)).foregroundColor(.white.opacity(0.58))
-        Spacer()
-        Button("RESET", action: onReset).font(.system(size: 9, weight: .bold, design: .monospaced)).controlSize(.mini)
+    ArcadeHintBar(text: text, onReset: onReset)
+}
+
+private struct ArcadeHintBar: View {
+    @ObservedObject private var bridge = AIBridgeController.shared
+    let text: String
+    let onReset: () -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(text)
+                .font(.system(size: 8.5, weight: .bold, design: .monospaced))
+                .foregroundColor(.white.opacity(0.58))
+                .lineLimit(1)
+            Spacer()
+            if bridge.isEditingMode {
+                Button {
+                    bridge.showingChat.toggle()
+                    if bridge.showingChat { bridge.unreadChatCount = 0 }
+                } label: {
+                    ZStack(alignment: .topTrailing) {
+                        HStack(spacing: 4) {
+                            Image(systemName: bridge.aiTyping ? "ellipsis" : "message.fill")
+                                .font(.system(size: 10, weight: .bold))
+                            Text("CHAT")
+                                .font(.system(size: 8.5, weight: .black, design: .monospaced))
+                        }
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 3.5)
+                        .background(Color(red: 0.14, green: 0.78, blue: 0.40))
+                        .clipShape(Capsule())
+                        if bridge.unreadChatCount > 0 {
+                            Text("\(min(99, bridge.unreadChatCount))")
+                                .font(.system(size: 8, weight: .bold))
+                                .foregroundColor(.white)
+                                .frame(minWidth: 14, minHeight: 14)
+                                .background(Color.red)
+                                .clipShape(Circle())
+                                .offset(x: 4, y: -4)
+                        }
+                    }
+                }
+                .buttonStyle(.plain)
+                .help("Apri AI Chat laterale (senza coprire il gioco)")
+            } else {
+                HStack(spacing: 6) {
+                    if bridge.isPlayMode {
+                        Text("AI \(bridge.aiOpponent.aiScore)")
+                            .font(.system(size: 8.5, weight: .black, design: .monospaced))
+                            .foregroundColor(Color(red: 0.18, green: 0.90, blue: 1.0))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Color(red: 0.18, green: 0.90, blue: 1.0).opacity(0.14))
+                            .cornerRadius(4)
+                    }
+                    Button("RESET", action: {
+                        bridge.resetAIScore()
+                        onReset()
+                    })
+                    .font(.system(size: 9, weight: .bold, design: .monospaced))
+                    .controlSize(.mini)
+                }
+            }
+        }
+        .padding(.horizontal, 10)
     }
-    .padding(.horizontal, 10)
 }
 
 private struct GlitchOverlay: View {

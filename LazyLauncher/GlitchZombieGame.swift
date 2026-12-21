@@ -55,6 +55,24 @@ enum RetroEra: Int, CaseIterable, Codable {
         }
     }
 
+    var monsterPool: [GlitchEnemyKind] {
+        switch self {
+        case .pong1972:       return [.cat, .spider]
+        case .atari1977:      return [.zombie, .spider]
+        case .arcade1978:     return [.zombie, .cat, .errorHead]
+        case .amber1981:      return [.errorHead, .mimic]
+        case .vectrex1983:    return [.spider, .angel]
+        case .nes1985:        return [.zombie, .cat, .spider]
+        case .gameboy1989:    return [.zombie, .errorHead, .cat]
+        case .virtualBoy1991: return [.mimic, .angel, .errorHead]
+        case .pc981993:       return [.zombie, .cat, .errorHead]
+        case .vapor1995:      return [.angel, .mimic, .cat]
+        case .ps11998:        return [.mimic, .zombie, .spider]
+        case .y2k2000:        return [.errorHead, .spider, .angel]
+        case .kernelNull:     return [.mimic, .angel, .errorHead, .spider]
+        }
+    }
+
     var accentColor: Color {
         switch self {
         case .pong1972:       return .white
@@ -254,6 +272,10 @@ final class GlitchZombieEngine: ObservableObject {
 
     var soundEnabled = false
     var isHoldingFire = false
+    @Published var aiCursor = CGPoint(x: 228, y: 120)
+    @Published var aiBeamTarget: CGPoint? = nil
+    @Published var aiBeamTimer: Double = 0
+    private var aiFireCD: Double = 0.75
     var activeEra: RetroEra { displayEraOverride ?? era }
 
     private var fireCD: TimeInterval = 0
@@ -270,6 +292,7 @@ final class GlitchZombieEngine: ObservableObject {
         if enemies.isEmpty && !boss.active && !isGameOver && !isVictory {
             if !restoreState() { reset() }
         }
+        registerAIHooks()
         timer?.cancel()
         timer = Timer.publish(every: 1.0 / 60.0, on: .main, in: .common).autoconnect().sink { [weak self] _ in
             self?.tick()
@@ -290,6 +313,71 @@ final class GlitchZombieEngine: ObservableObject {
         saveState()
         timer?.cancel(); timer = nil; isHoldingFire = false
         if let kd { NSEvent.removeMonitor(kd); self.kd = nil }
+    }
+
+    private func registerAIHooks() {
+        let b = AIBridgeController.shared
+        b.stateProvider = { [weak self] in
+            guard let self else {
+                return AIBridgeState(updatedAt: Date().timeIntervalSince1970, isOpen: false, game: "HUMAN.EXE", era: "", eraIndex: 0, score: 0, lives: 0, wave: 1, enemies: 0, bossActive: false, statusLine: "", liveGlitch: 0, liveTint: "none")
+            }
+            return AIBridgeState(updatedAt: Date().timeIntervalSince1970, isOpen: true, game: "HUMAN.EXE",
+                                 era: self.activeEra.code, eraIndex: self.activeEra.rawValue,
+                                 score: self.score, lives: self.lives, wave: self.era.rawValue + 1,
+                                 enemies: self.enemies.count, bossActive: self.boss.active,
+                                 statusLine: self.statusLine, liveGlitch: b.liveGlitchIntensity, liveTint: b.liveTintName)
+        }
+        b.onSetEra = { [weak self] idx in
+            guard let self, let target = RetroEra(rawValue: max(0, min(RetroEra.allCases.count - 1, idx))) else { return }
+            self.transitionToEra(target)
+        }
+        b.onSayOperator = { [weak self] text in
+            guard let self else { return }
+            self.statusLine = text
+            self.heroGlitch = 0.72
+            self.glitchBurst = max(self.glitchBurst, 0.35)
+        }
+        b.onAIAction = { [weak self] action in
+            guard let self else { return }
+            switch action {
+            case "burst":
+                self.aiFireCD = 0
+                self.statusLine = "AI BURST!"
+            case "rush":
+                self.spawnEnemy(); self.spawnEnemy()
+                self.statusLine = "AI RUSH!"
+            case "glitch":
+                self.glitchBurst = 1.0
+                self.statusLine = "AI GLITCH!"
+            default:
+                break
+            }
+        }
+        b.onSpawnEnemy = { [weak self] kindStr in
+            guard let self else { return }
+            if kindStr == "boss" {
+                self.boss = KernelBoss(active: true, hp: 40, maxHP: 40, x: 212, y: 138, phase: 1)
+                self.statusLine = "AI BOSS!"
+                self.glitchBurst = 1.0
+                return
+            }
+            let k: GlitchEnemyKind
+            switch kindStr {
+            case "cat":    k = .cat
+            case "spider": k = .spider
+            case "error":  k = .errorHead
+            case "mimic":  k = .mimic
+            case "angel":  k = .angel
+            default:       k = .zombie
+            }
+            self.enemies.append(GlitchEnemy(angle: Double.random(in: -0.85...0.85), depth: 0.10, kind: k, hp: k.maxHP))
+            self.glitchBurst = max(self.glitchBurst, 0.45)
+        }
+        b.onDropItem = { [weak self] kindStr in
+            guard let self else { return }
+            let k: GlitchPickupKind = kindStr == "heal" ? .patchHeal : (kindStr == "overclock" ? .overclock : .empWipe)
+            self.applyPickup(k, at: CGPoint(x: Self.width / 2, y: 180))
+        }
     }
 
     func saveState() {
@@ -350,6 +438,21 @@ final class GlitchZombieEngine: ObservableObject {
         shake = 4.5
         statusLine = next.quote
         pops.append(GlitchPop(x: Self.width / 2 - 10, y: 68, text: next.code, color: next.accentColor))
+
+        // Morph every active monster on screen into a different monster from the new era's pool!
+        let eraPool = next.monsterPool
+        for i in enemies.indices {
+            let candidates = eraPool.filter { $0 != enemies[i].kind }
+            let pool = candidates.isEmpty ? eraPool : candidates
+            let newKind = pool[Int.random(in: 0..<pool.count)]
+            enemies[i].kind = newKind
+            enemies[i].hp = newKind.maxHP
+            enemies[i].hitFlash = 0.28
+            spawnShards(at: CGPoint(x: enemies[i].screenX, y: enemies[i].screenY), count: 10)
+        }
+        if !enemies.isEmpty {
+            pops.append(GlitchPop(x: Self.width / 2 - 18, y: 92, text: "MORPH!", color: next.accentColor))
+        }
 
         if next == .kernelNull && !boss.active && !isVictory {
             boss = KernelBoss(active: true, hp: 46, maxHP: 46, x: 212, y: 138, phase: 1)
@@ -509,12 +612,7 @@ final class GlitchZombieEngine: ObservableObject {
     }
 
     private func spawnEnemy() {
-        let progress = era.rawValue
-        var pool: [GlitchEnemyKind] = [.zombie, .cat]
-        if progress >= 1 { pool.append(.spider) }
-        if progress >= 2 { pool.append(.errorHead) }
-        if progress >= 4 { pool.append(.mimic) }
-        if progress >= 6 { pool.append(.angel) }
+        let pool = activeEra.monsterPool
         let kind = pool.randomElement() ?? .zombie
         let lane = Double.random(in: -0.92...0.92)
         enemies.append(GlitchEnemy(angle: lane, depth: 0.08, kind: kind, hp: kind.maxHP, fireCD: Double.random(in: 1.5...2.8)))
@@ -522,15 +620,21 @@ final class GlitchZombieEngine: ObservableObject {
 
     private func damagePlayer() {
         guard invulnTimer <= 0, !isGameOver else { return }
-        lives -= 1; syncStreak = 0; invulnTimer = 1.25
-        glitchBurst = 1.0; heroGlitch = 1.0; flashColor = .red; flashAlpha = 0.55; shake = 8.5
-        statusLine = "RETRY..."
+        invulnTimer = 1.25
+        glitchBurst = 1.0; heroGlitch = 1.0; flashColor = .red; flashAlpha = 0.42; shake = 6.5
         if soundEnabled { NSSound(named: .init("Basso"))?.play() }
-        if lives <= 0 { isGameOver = true }
+        if !AIBridgeController.shared.isGodMode {
+            lives -= 1; syncStreak = 0
+            statusLine = "RETRY..."
+            if lives <= 0 { isGameOver = true }
+        } else {
+            statusLine = "MCP GOD MODE"
+        }
     }
 
     private func tick() {
         let now = Date(); let dt = min(now.timeIntervalSince(last), 0.04); last = now
+        if AIBridgeController.shared.isPaused { return }
         animTime += dt
         spiralAngle += dt * (0.95 + Double(era.rawValue) * 0.09)
         let dtF = CGFloat(dt)
@@ -560,11 +664,40 @@ final class GlitchZombieEngine: ObservableObject {
             }
         }
 
-        // Rapid mouse fire scaled by overclock + SYNC streak
+        let bridge = AIBridgeController.shared
+        // Rapid mouse fire scaled by overclock + SYNC streak + live tuning
         fireCD = max(0, fireCD - dt)
         if isHoldingFire && fireCD <= 0 {
             shoot(at: crosshair)
-            fireCD = overclockTimer > 0 ? 0.065 : max(0.085, 0.125 - Double(min(syncStreak, 12)) * 0.003)
+            let baseFire = overclockTimer > 0 ? 0.065 : max(0.085, 0.125 - Double(min(syncStreak, 12)) * 0.003)
+            fireCD = max(0.03, baseFire * bridge.tuning.fireCooldownScale)
+        }
+
+        // Hybrid 60 FPS AI Rival Operator in MCP PLAY mode
+        if aiBeamTimer > 0 { aiBeamTimer = max(0, aiBeamTimer - dt) }
+        if bridge.isPlayMode {
+            let spd = bridge.aiOpponent.strategy == .aggressive ? 2.4 : (bridge.aiOpponent.strategy == .chaotic ? 3.3 : 1.55)
+            aiCursor = CGPoint(
+                x: Self.width * 0.5 + CGFloat(sin(animTime * spd)) * 138,
+                y: 128 + CGFloat(cos(animTime * spd * 1.3)) * 56
+            )
+            aiFireCD -= dt
+            if aiFireCD <= 0 && !enemies.isEmpty {
+                let idx = Int.random(in: 0..<enemies.count)
+                let e = enemies[idx]
+                let ex = Self.width * 0.5 + CGFloat(e.angle) * (150 * CGFloat(e.depth))
+                let ey = 92 + CGFloat(e.depth) * 145
+                aiBeamTarget = CGPoint(x: ex, y: ey)
+                aiBeamTimer = 0.14
+                enemies[idx].hp -= 1
+                if enemies[idx].hp <= 0 {
+                    enemies.remove(at: idx)
+                    bridge.recordAIScore(45)
+                    pops.append(GlitchPop(x: ex, y: ey - 8, text: "AI +45", color: .cyan))
+                }
+                let cdBase = bridge.aiOpponent.strategy == .aggressive ? 0.55 : (bridge.aiOpponent.strategy == .chaotic ? 0.42 : 0.85)
+                aiFireCD = max(0.24, cdBase / max(0.35, bridge.aiOpponent.difficulty))
+            }
         }
 
         // Rare shootable pickups
@@ -726,8 +859,8 @@ struct GlitchZombieHostView: View {
             // Final Boss KERNEL.EXE
             if game.boss.active {
                 ZStack {
-                    Image("gz_error")
-                        .interpolation(.none).resizable().scaledToFit()
+                    LiveSpriteImage(name: "gz_error", interpolation: .none)
+                        .scaledToFit()
                         .frame(width: 148, height: 148)
                         .brightness(game.boss.hitFlash > 0 ? 0.72 : 0)
                         .shadow(color: .red, radius: 14)
@@ -748,9 +881,7 @@ struct GlitchZombieHostView: View {
                 let sc = CGFloat(0.28 + e.depth * 0.86)
                 let sz = e.kind.baseSize * sc
                 let jx: CGFloat = e.hitFlash > 0 ? .random(in: -6...6) : 0
-                Image(e.kind.assetName)
-                    .interpolation(.none)
-                    .resizable()
+                LiveSpriteImage(name: e.kind.assetName, interpolation: .none)
                     .scaledToFit()
                     .frame(width: sz, height: sz)
                     .brightness(e.hitFlash > 0 ? 0.68 : 0)
@@ -870,12 +1001,12 @@ struct GlitchZombieHostView: View {
         let g = CGFloat(game.heroGlitch)
         return ZStack {
             if g > 0.15 {
-                Image("gz_hero").interpolation(.none).resizable().scaledToFit()
+                LiveSpriteImage(name: "gz_hero", interpolation: .none).scaledToFit()
                     .frame(width: 74, height: 82).colorMultiply(.cyan).opacity(0.55 * g).offset(x: -5 * g)
-                Image("gz_hero").interpolation(.none).resizable().scaledToFit()
+                LiveSpriteImage(name: "gz_hero", interpolation: .none).scaledToFit()
                     .frame(width: 74, height: 82).colorMultiply(.red).opacity(0.55 * g).offset(x: 5 * g)
             }
-            Image("gz_hero").interpolation(.none).resizable().scaledToFit()
+            LiveSpriteImage(name: "gz_hero", interpolation: .none).scaledToFit()
                 .frame(width: 74, height: 82)
                 .offset(x: g > 0.2 ? .random(in: -3...3) : 0)
         }
@@ -1084,6 +1215,20 @@ struct GlitchZombieHostView: View {
                 ctx.fill(Path(CGRect(x: 0, y: y, width: size.width, height: h)),
                          with: .color((i % 2 == 0 ? game.activeEra.accentColor : .cyan).opacity(game.glitchBurst * 0.34)))
             }
+        }
+
+        // AI Rival Reticle & Beam in MCP PLAY mode
+        if AIBridgeController.shared.isPlayMode {
+            let cyan = Color(red: 0.18, green: 0.90, blue: 1.0)
+            let ap = game.aiCursor
+            if game.aiBeamTimer > 0, let tgt = game.aiBeamTarget {
+                ctx.stroke(Path { p in p.move(to: ap); p.addLine(to: tgt) },
+                           with: .color(cyan.opacity(0.65)), lineWidth: 2.2)
+            }
+            ctx.stroke(Path(CGRect(x: ap.x - 11, y: ap.y - 11, width: 22, height: 22)),
+                       with: .color(cyan.opacity(0.95)), lineWidth: 1.6)
+            ctx.draw(Text("AI").font(.system(size: 7.5, weight: .black, design: .monospaced)).foregroundColor(cyan),
+                     at: CGPoint(x: ap.x, y: ap.y - 16))
         }
 
         // Crosshair

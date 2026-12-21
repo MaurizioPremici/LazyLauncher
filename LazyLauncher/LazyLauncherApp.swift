@@ -27,6 +27,7 @@ struct LazyLauncherApp: App {
             )
         }
         .defaultSize(width: 620, height: 460)
+        .defaultLaunchBehavior(.suppressed)
 
         MenuBarExtra(
             "betterDock",

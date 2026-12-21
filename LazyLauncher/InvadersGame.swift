@@ -291,6 +291,9 @@ final class SuperInvadersEngine: ObservableObject {
 
     var soundEnabled = false
     var isFiring = false
+    @Published var aiShipX: CGFloat = 228
+    private var aiShipDir: CGFloat = 1
+    private var aiFireCD: Double = 1.0
     private var prevPlayerX: CGFloat = 228
     private var keyLeft = false, keyRight = false, keyFire = false
     private var kd: Any?, ku: Any?
@@ -319,6 +322,7 @@ final class SuperInvadersEngine: ObservableObject {
 
     func start() {
         last = Date(); timer?.cancel()
+        registerAIHooks()
         timer = Timer.publish(every: 1.0 / 60.0, on: .main, in: .common).autoconnect().sink { [weak self] _ in self?.tick() }
         if kd == nil {
             kd = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
@@ -350,6 +354,61 @@ final class SuperInvadersEngine: ObservableObject {
         timer?.cancel(); timer = nil; isFiring = false; keyLeft = false; keyRight = false; keyFire = false
         if let kd { NSEvent.removeMonitor(kd); self.kd = nil }
         if let ku { NSEvent.removeMonitor(ku); self.ku = nil }
+    }
+
+    private func registerAIHooks() {
+        let b = AIBridgeController.shared
+        b.stateProvider = { [weak self] in
+            guard let self else {
+                return AIBridgeState(updatedAt: Date().timeIntervalSince1970, isOpen: false, game: "Invaders", era: "", eraIndex: 0, score: 0, lives: 0, wave: 1, enemies: 0, bossActive: false, statusLine: "", liveGlitch: 0, liveTint: "none")
+            }
+            return AIBridgeState(updatedAt: Date().timeIntervalSince1970, isOpen: true, game: "Invaders",
+                                 era: "ARCADE 78", eraIndex: 2, score: self.score, lives: self.lives, wave: self.wave,
+                                 enemies: self.aliens.filter { $0.alive }.count + self.ships.count, bossActive: self.boss.active,
+                                 statusLine: self.overdriveTimer > 0 ? "HYPER!" : "WAVE \(self.wave)", liveGlitch: b.liveGlitchIntensity, liveTint: b.liveTintName)
+        }
+        b.onSpawnEnemy = { [weak self] kindStr in
+            guard let self else { return }
+            let sx = CGFloat.random(in: 50...(Self.width - 50))
+            switch kindStr {
+            case "ufo":
+                self.ufoActive = true; self.ufoDir = 1; self.ufoX = -26
+            case "cruiser":
+                self.ships.append(InvShip(x: sx, y: -18, vx: 40, vy: 42, hp: 3, kind: .cruiser))
+            case "sniper":
+                self.ships.append(InvShip(x: sx, y: -18, vx: 26, vy: 30, hp: 2, kind: .sniper))
+            case "boss":
+                self.boss = InvBossState(active: true, x: Self.width / 2, y: 68, dir: 1, hp: 28, maxHP: 28)
+            default:
+                self.ships.append(InvShip(x: sx, y: -18, vx: 70, vy: 96, hp: 1, kind: .dart))
+            }
+        }
+        b.onDropItem = { [weak self] kindStr in
+            guard let self else { return }
+            switch kindStr {
+            case "emp":       self.applyPowerUp(.emp)
+            case "heal":      self.applyPowerUp(.heal)
+            case "overclock": self.overdriveTimer = 5.5; self.triggerFlash(.yellow, alpha: 0.4)
+            default:          self.applyPowerUp(.spread)
+            }
+        }
+        b.onAIAction = { [weak self] action in
+            guard let self else { return }
+            switch action {
+            case "burst":
+                for off in [-22, 0, 22] as [CGFloat] {
+                    self.bolts.append(InvBolt(x: self.aiShipX + off, y: 48, vx: off * 1.4, vy: 210, isPlayer: false, aimed: true))
+                }
+                self.banner(at: CGPoint(x: self.aiShipX, y: 58), text: "AI BURST!", color: .cyan)
+            case "rush":
+                let sx = CGFloat.random(in: 50...(Self.width - 50))
+                self.ships.append(InvShip(x: sx, y: -16, vx: 65, vy: 95, hp: 1, kind: .dart))
+            case "glitch":
+                b.execute(AIBridgeCommand(cmd: "set_glitch", intensity: 0.55, tint: "cyan"))
+            default:
+                break
+            }
+        }
     }
 
     func restart() {
@@ -494,16 +553,20 @@ final class SuperInvadersEngine: ObservableObject {
 
     private func damagePlayer() {
         guard invulnTimer <= 0, !isGameOver else { return }
-        lives -= 1; combo = 0; invulnTimer = 1.45; hitstopTimer = 0.055
-        triggerFlash(.red, alpha: 0.58)
-        booms.append(InvBoom(x: playerX, y: Self.height - 30, scale: 1.3))
-        burst(at: CGPoint(x: playerX, y: Self.height - 30), color: .red, count: 24, maxR: 56, shakeAmt: 6.5)
+        invulnTimer = 1.45; hitstopTimer = 0.055
+        triggerFlash(.red, alpha: 0.42)
+        booms.append(InvBoom(x: playerX, y: Self.height - 30, scale: 1.1))
+        burst(at: CGPoint(x: playerX, y: Self.height - 30), color: .red, count: 16, maxR: 44, shakeAmt: 5.0)
         play(hit: true)
-        if lives <= 0 { isGameOver = true }
+        if !AIBridgeController.shared.isGodMode {
+            lives -= 1; combo = 0
+            if lives <= 0 { isGameOver = true }
+        }
     }
 
     private func tick() {
         let now = Date(); let dt = min(now.timeIntervalSince(last), 0.04); last = now
+        if AIBridgeController.shared.isPaused { return }
         animTime += dt
         let dtF = CGFloat(dt)
 
@@ -540,6 +603,33 @@ final class SuperInvadersEngine: ObservableObject {
 
         if keyLeft { playerX = max(24, playerX - 310 * dtF) }
         if keyRight { playerX = min(Self.width - 24, playerX + 310 * dtF) }
+
+        // Hybrid 60 FPS AI Rival Ship in MCP PLAY mode
+        let bridge = AIBridgeController.shared
+        if bridge.isPlayMode {
+            let speed: CGFloat = (bridge.aiOpponent.strategy == .aggressive ? 155 : (bridge.aiOpponent.strategy == .chaotic ? 210 : 110)) * CGFloat(max(0.45, bridge.aiOpponent.difficulty))
+            let targetX: CGFloat = {
+                switch bridge.aiOpponent.strategy {
+                case .aggressive: return playerX
+                case .defensive:  return Self.width - playerX
+                case .chaotic:    return Self.width * 0.5 + CGFloat(sin(animTime * 2.9)) * 175
+                case .balanced:   return playerX * 0.65 + (Self.width * 0.5) * 0.35
+                }
+            }()
+            if abs(targetX - aiShipX) > 4 {
+                aiShipDir = targetX > aiShipX ? 1 : -1
+                aiShipX = min(Self.width - 28, max(28, aiShipX + aiShipDir * speed * dtF))
+            }
+            aiFireCD -= dt
+            if aiFireCD <= 0 {
+                let dx = playerX - aiShipX
+                let aimVX = max(-110, min(110, dx * 0.65))
+                bolts.append(InvBolt(x: aiShipX, y: 46, vx: aimVX, vy: 195 + CGFloat(bridge.aiOpponent.difficulty * 90), isPlayer: false, aimed: true))
+                bridge.recordAIScore(5)
+                let baseCD = bridge.aiOpponent.strategy == .aggressive ? 0.68 : (bridge.aiOpponent.strategy == .chaotic ? 0.52 : 1.05)
+                aiFireCD = max(0.32, baseCD / max(0.35, bridge.aiOpponent.difficulty))
+            }
+        }
 
         // Player Weapon Fire (balanced so power-ups feel AMAZING!)
         fireCD = max(0, fireCD - dt)
@@ -1200,6 +1290,16 @@ struct InvadersHostView: View {
             let a = max(0, 1.0 - sp.age / sp.life)
             c.fill(Path(CGRect(x: sp.x - sp.size / 2, y: sp.y - sp.size / 2, width: sp.size, height: sp.size)),
                    with: .color(sp.color.opacity(a)))
+        }
+
+        // AI Rival Ship in MCP PLAY mode (top lane)
+        if AIBridgeController.shared.isPlayMode {
+            let cyan = Color(red: 0.18, green: 0.90, blue: 1.0)
+            RetroSprites.drawMatrix(ctx: &c, matrix: RetroSprites.cannon, centerX: game.aiShipX,
+                                    centerY: 32, pixelSize: 3.6,
+                                    color: cyan, glow: cyan, tilt: 0)
+            c.draw(Text("AI").font(.system(size: 7.5, weight: .black, design: .monospaced)).foregroundColor(cyan),
+                   at: CGPoint(x: game.aiShipX, y: 14))
         }
 
         // Player classic cannon with modern engine thruster plume, tilt & invuln blink!
