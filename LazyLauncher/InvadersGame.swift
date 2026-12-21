@@ -326,7 +326,7 @@ final class SuperInvadersEngine: ObservableObject {
         timer = Timer.publish(every: 1.0 / 60.0, on: .main, in: .common).autoconnect().sink { [weak self] _ in self?.tick() }
         if kd == nil {
             kd = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
-                guard let self else { return e }
+                guard let self, !AIBridgeController.shared.isTypingInChat else { return e }
                 switch e.keyCode {
                 case 123, 0: self.keyLeft = true; return nil
                 case 124, 2: self.keyRight = true; return nil
@@ -339,7 +339,7 @@ final class SuperInvadersEngine: ObservableObject {
         }
         if ku == nil {
             ku = NSEvent.addLocalMonitorForEvents(matching: .keyUp) { [weak self] e in
-                guard let self else { return e }
+                guard let self, !AIBridgeController.shared.isTypingInChat else { return e }
                 switch e.keyCode {
                 case 123, 0: self.keyLeft = false; return nil
                 case 124, 2: self.keyRight = false; return nil
@@ -567,6 +567,7 @@ final class SuperInvadersEngine: ObservableObject {
     private func tick() {
         let now = Date(); let dt = min(now.timeIntervalSince(last), 0.04); last = now
         if AIBridgeController.shared.isPaused { return }
+        if AIBridgeController.shared.isGodMode && isGameOver { isGameOver = false; lives = max(lives, 3) }
         animTime += dt
         let dtF = CGFloat(dt)
 
@@ -741,7 +742,13 @@ final class SuperInvadersEngine: ObservableObject {
             for i in alive {
                 aliens[i].y += 16
                 aliens[i].x = min(max(aliens[i].x, 28), Self.width - 28)
-                if aliens[i].y > Self.height - 92 { isGameOver = true }
+                if aliens[i].y > Self.height - 92 {
+                    if !AIBridgeController.shared.isGodMode {
+                        isGameOver = true
+                    } else {
+                        aliens[i].y = 70
+                    }
+                }
             }
         }
 

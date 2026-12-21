@@ -211,7 +211,7 @@ final class DeadWaveEngine: ObservableObject {
         timer = Timer.publish(every: 1.0 / 60.0, on: .main, in: .common).autoconnect().sink { [weak self] _ in self?.tick() }
         if kd == nil {
             kd = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
-                guard let self else { return e }
+                guard let self, !AIBridgeController.shared.isTypingInChat else { return e }
                 switch e.keyCode {
                 case 15: if self.isGameOver { self.reset() }; return nil
                 case 53: ArcadeWindowController.shared.hide(); return nil
@@ -574,6 +574,7 @@ final class DeadWaveEngine: ObservableObject {
         let dt = min(now.timeIntervalSince(last), 0.04)
         last = now
         if AIBridgeController.shared.isPaused { return }
+        if AIBridgeController.shared.isGodMode && isGameOver { isGameOver = false; lives = max(lives, 3) }
         animTime += dt
         let dtF = CGFloat(dt)
 

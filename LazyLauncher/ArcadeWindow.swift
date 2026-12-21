@@ -842,7 +842,7 @@ final class ResonanceEngine: ObservableObject {
         timer = Timer.publish(every: 1.0 / 60.0, on: .main, in: .common).autoconnect().sink { [weak self] _ in self?.tick() }
         if kd == nil {
             kd = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
-                guard let self else { return e }
+                guard let self, !AIBridgeController.shared.isTypingInChat else { return e }
                 switch e.keyCode {
                 case 49: self.emit(at: CGPoint(x: .random(in: 80...(Self.width - 80)), y: .random(in: 80...(Self.height - 80)))); return nil
                 case 15: self.reset(); return nil

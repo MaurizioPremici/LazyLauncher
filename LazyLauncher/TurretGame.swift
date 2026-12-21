@@ -149,9 +149,11 @@ final class TurretEngine: ObservableObject {
             e.x += (dx / d) * e.speed * dtF
             e.y += (dy / d) * e.speed * dtF
             if d < 22 {
-                hp -= 1
-                if soundEnabled { NSSound(named: .init("Basso"))?.play() }
-                if hp <= 0 { isGameOver = true }
+                if !AIBridgeController.shared.isGodMode {
+                    hp -= 1
+                    if soundEnabled { NSSound(named: .init("Basso"))?.play() }
+                    if hp <= 0 { isGameOver = true }
+                }
             } else {
                 survivors.append(e)
             }

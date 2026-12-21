@@ -114,7 +114,7 @@ final class DoomEngine: ObservableObject {
         }
         if kd == nil {
             kd = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
-                guard let self else { return e }
+                guard let self, !AIBridgeController.shared.isTypingInChat else { return e }
                 self.keys.insert(e.keyCode)
                 switch e.keyCode {
                 case 49: self.shoot(); return nil
@@ -127,6 +127,7 @@ final class DoomEngine: ObservableObject {
         }
         if ku == nil {
             ku = NSEvent.addLocalMonitorForEvents(matching: .keyUp) { [weak self] e in
+                guard !AIBridgeController.shared.isTypingInChat else { return e }
                 self?.keys.remove(e.keyCode)
                 return e
             }
@@ -627,7 +628,9 @@ final class DoomEngine: ObservableObject {
                             health = max(0, health - dmg)
                         }
                         damageFlash = 0.75
-                        if health <= 0 { isGameOver = true }
+                        if health <= 0 {
+                            if !AIBridgeController.shared.isGodMode { isGameOver = true } else { health = 100 }
+                        }
                     }
                 }
             }

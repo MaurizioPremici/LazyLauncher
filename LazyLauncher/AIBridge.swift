@@ -182,6 +182,8 @@ final class AIBridgeController: ObservableObject {
     var isPlayMode: Bool { mode == .play }
     /// God Mode applies strictly inside `MCP EDITING` — in `MCP PLAY` you fight for real!
     var isGodMode: Bool { mode == .editing }
+    /// True while typing inside MCP Chat or any text field — games must never swallow key events.
+    var isTypingInChat: Bool { showingChat || (NSApp.keyWindow?.firstResponder is NSTextView) }
 
     @Published var tuning: LiveTuning = .default
     @Published var hasStagedTuning: Bool = false

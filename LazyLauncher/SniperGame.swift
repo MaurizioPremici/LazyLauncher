@@ -167,7 +167,7 @@ final class SniperEngine: ObservableObject {
                 if !t.isBonus {
                     missed += 1
                     streak = 0
-                    if missed >= 6 { isGameOver = true }
+                    if missed >= 6 && !AIBridgeController.shared.isGodMode { isGameOver = true }
                 }
             } else {
                 alive.append(t)

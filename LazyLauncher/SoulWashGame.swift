@@ -195,7 +195,7 @@ final class SoulWashEngine: ObservableObject {
         }
         if kd == nil {
             kd = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
-                guard let self else { return e }
+                guard let self, !AIBridgeController.shared.isTypingInChat else { return e }
                 switch e.keyCode {
                 case 18: self.nozzle = .fine; return nil
                 case 19: self.nozzle = .wide; return nil

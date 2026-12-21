@@ -299,7 +299,7 @@ final class GlitchZombieEngine: ObservableObject {
         }
         if kd == nil {
             kd = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
-                guard let self else { return e }
+                guard let self, !AIBridgeController.shared.isTypingInChat else { return e }
                 switch e.keyCode {
                 case 15: if self.isGameOver || self.isVictory { self.reset() }; return nil
                 case 53: ArcadeWindowController.shared.hide(); return nil
@@ -635,6 +635,7 @@ final class GlitchZombieEngine: ObservableObject {
     private func tick() {
         let now = Date(); let dt = min(now.timeIntervalSince(last), 0.04); last = now
         if AIBridgeController.shared.isPaused { return }
+        if AIBridgeController.shared.isGodMode && isGameOver { isGameOver = false; lives = max(lives, 3); statusLine = "MCP GOD MODE" }
         animTime += dt
         spiralAngle += dt * (0.95 + Double(era.rawValue) * 0.09)
         let dtF = CGFloat(dt)
