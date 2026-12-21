@@ -264,6 +264,23 @@ TOOLS = [
         "description": "Remove all dynamic live layers.",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "generate_sprite",
+        "description": "Ultra-lightweight pure-Python PNG sprite generator (0 deps, ~15ms). Creates transparent pixel-art sprites and hot-reloads them live into ai_bridge/staging/sprites/ with ZERO rebuild.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "asset": {"type": "string", "description": "Target sprite name without extension, e.g. dw_wraith, gz_hero"},
+                "preset": {"type": "string", "enum": ["alien", "squid", "ufo", "ship", "wraith", "skull", "heart"]},
+                "matrix": {"type": "string", "description": "Optional custom ASCII rows separated by '|', e.g. '.XX.|XXXX|.XX.'"},
+                "color": {"type": "string", "description": "Hex color (e.g. '#22eeff') or 'rainbow'"},
+                "outline": {"type": "string", "description": "Optional hex outline color (e.g. '#ffffff')"},
+                "scale": {"type": "integer", "minimum": 1, "maximum": 24},
+                "glitch": {"type": "number", "minimum": 0.0, "maximum": 1.0},
+            },
+            "required": ["asset"],
+        },
+    },
 ]
 
 
@@ -404,6 +421,26 @@ def call_tool(name: str, args: dict) -> str:
         return send_cmd({"cmd": "remove_layer", "layerId": str(args["id"])})
     if name == "clear_live_layers":
         return send_cmd({"cmd": "clear_layers"})
+    if name == "generate_sprite":
+        import sprite_gen
+        asset = "".join(c for c in str(args["asset"]) if c.isalnum() or c in "_-")
+        preset = str(args.get("preset", "wraith"))
+        rows = str(args["matrix"]).split("|") if args.get("matrix") else sprite_gen.PRESETS.get(preset, sprite_gen.PRESETS["wraith"])
+        png_bytes, w, h = sprite_gen.render_sprite(
+            rows,
+            color=str(args.get("color", "#22ff88")),
+            outline=args.get("outline"),
+            scale=int(args.get("scale", 8)),
+            glitch=float(args.get("glitch", 0.0)),
+        )
+        STAGING_SPRITES.mkdir(parents=True, exist_ok=True)
+        for old in (STAGING_SPRITES / f"{asset}.png", STAGING_SPRITES / f"{asset}.jpg"):
+            if old.exists():
+                old.unlink()
+        out_path = STAGING_SPRITES / f"{asset}.png"
+        out_path.write_bytes(png_bytes)
+        send_cmd({"cmd": "reload_staging"})
+        return json.dumps({"ok": True, "asset": asset, "path": str(out_path), "width": w, "height": h, "bytes": len(png_bytes)})
     raise ValueError(f"Unknown tool: {name}")
 
 

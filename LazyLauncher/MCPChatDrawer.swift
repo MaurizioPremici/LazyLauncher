@@ -115,10 +115,31 @@ enum DockRefsStore {
     }
 
     static func imageFromPasteboard(_ pb: NSPasteboard = .general) -> (NSImage, String)? {
-        if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
-           let first = urls.first, let img = NSImage(contentsOf: first) {
-            return (img, first.lastPathComponent)
+        // 1. Copied file URLs from Finder (modern API)
+        if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] {
+            for url in urls {
+                if let img = NSImage(contentsOf: url) {
+                    return (img, url.lastPathComponent)
+                }
+            }
         }
+        // 2. Legacy Finder filename list fallback
+        if let paths = pb.propertyList(forType: NSPasteboard.PasteboardType("NSFilenamesPboardType")) as? [String] {
+            for path in paths {
+                let url = URL(fileURLWithPath: path)
+                if let img = NSImage(contentsOf: url) {
+                    return (img, url.lastPathComponent)
+                }
+            }
+        }
+        // 3. Raw PNG / TIFF image data (screenshots, browser "Copy Image", Preview)
+        if let png = pb.data(forType: .png), let img = NSImage(data: png) {
+            return (img, "pasted_\(Int(Date().timeIntervalSince1970) % 10000).png")
+        }
+        if let tiff = pb.data(forType: .tiff), let img = NSImage(data: tiff) {
+            return (img, "pasted_\(Int(Date().timeIntervalSince1970) % 10000).png")
+        }
+        // 4. Direct NSImage fallback
         if let img = NSImage(pasteboard: pb) {
             return (img, "pasted_\(Int(Date().timeIntervalSince1970) % 10000).jpg")
         }

@@ -180,19 +180,14 @@ final class ArcadeWindowController: NSObject, NSWindowDelegate {
     private var chatExtraWidth: CGFloat = 0
 
     func setChatOpen(_ open: Bool) {
+        // Chat now floats cleanly as a compact Messenger-style overlay inside the window — never widens into a blank column!
         guard let panel else { return }
-        let wantExtra = open ? Self.chatWidth : 0
-        guard wantExtra != chatExtraWidth else { return }
-        let delta = wantExtra - chatExtraWidth
-        chatExtraWidth = wantExtra
-        var frame = panel.frame
-        frame.size.width += delta
-        if let vf = (panel.screen ?? NSScreen.main)?.visibleFrame {
-            if frame.maxX > vf.maxX - 8 {
-                frame.origin.x = max(vf.minX + 8, vf.maxX - 8 - frame.size.width)
-            }
+        if chatExtraWidth != 0 {
+            var frame = panel.frame
+            frame.size.width = max(380, frame.size.width - chatExtraWidth)
+            chatExtraWidth = 0
+            panel.setFrame(frame, display: true, animate: true)
         }
-        panel.setFrame(frame, display: true, animate: true)
     }
 
     func hide() {
@@ -286,7 +281,7 @@ struct ArcadeHubView: View {
 
     var body: some View {
         let chatDocked = bridge.isEnabled && bridge.showingChat
-        HStack(spacing: 0) {
+        ZStack(alignment: .bottomTrailing) {
             GeometryReader { geo in
                 let baseW: CGFloat = 484
                 let baseH: CGFloat = 514
@@ -368,25 +363,21 @@ struct ArcadeHubView: View {
             }
             .frame(minWidth: 380, minHeight: 404)
 
-            // Compact floating Facebook Messenger-style chat anchored bottom-right
+            // Compact floating Facebook Messenger-style chat OVERLAY (zero blank column!)
             if chatDocked {
-                VStack {
-                    Spacer(minLength: 0)
-                    MCPChatDrawer(onClose: {
-                        bridge.showingChat = false
-                    })
-                    .frame(width: ArcadeWindowController.chatWidth, height: 344)
-                    .clipShape(RoundedRectangle(cornerRadius: 12))
-                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.white.opacity(0.18), lineWidth: 1))
-                    .shadow(color: .black.opacity(0.55), radius: 10, x: -2, y: 2)
-                }
-                .padding(.trailing, 4)
-                .padding(.bottom, 4)
-                .frame(width: ArcadeWindowController.chatWidth + 8)
-                .frame(maxHeight: .infinity)
-                .background(Color.black.opacity(0.18))
+                MCPChatDrawer(onClose: {
+                    bridge.showingChat = false
+                })
+                .frame(width: 248, height: 326)
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+                .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.white.opacity(0.22), lineWidth: 1))
+                .shadow(color: .black.opacity(0.65), radius: 14, x: 0, y: 4)
+                .padding(.trailing, 8)
+                .padding(.bottom, 8)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
+        .animation(.spring(response: 0.22, dampingFraction: 0.85), value: chatDocked)
         .background(Color.black)
         .overlay(alignment: .bottomTrailing) {
             Canvas { ctx, size in

@@ -1158,24 +1158,32 @@ struct InvadersHostView: View {
                    with: .color(Color(red: 0.14, green: 0.96, blue: 0.72)))
         }
 
-        // Exact original oval UFO flying saucer + subtle modern glow!
+        // Exact original oval UFO flying saucer (or live hot-reloaded inv_ufo.png!)
         if game.ufoActive {
             let ux = game.ufoX, uy: CGFloat = 26
-            c.fill(Path(ellipseIn: CGRect(x: ux - 28, y: uy - 12, width: 56, height: 24)),
-                   with: .color(Color(red: 1, green: 0.2, blue: 0.62).opacity(0.22)))
-            c.fill(Path(ellipseIn: CGRect(x: ux - 22, y: uy - 7, width: 44, height: 14)),
-                   with: .color(Color(red: 1.0, green: 0.18, blue: 0.62)))
-            c.fill(Path(ellipseIn: CGRect(x: ux - 10, y: uy - 13, width: 20, height: 12)), with: .color(.yellow))
-            for ox in [-12, 0, 12] as [CGFloat] {
-                c.fill(Path(ellipseIn: CGRect(x: ux + ox - 2.5, y: uy - 2.5, width: 5, height: 5)), with: .color(.cyan))
+            if let nsImg = AIBridgeController.shared.liveSpriteImage(named: "inv_ufo") {
+                c.draw(Image(nsImage: nsImg), in: CGRect(x: ux - 26, y: uy - 16, width: 52, height: 32))
+            } else {
+                c.fill(Path(ellipseIn: CGRect(x: ux - 28, y: uy - 12, width: 56, height: 24)),
+                       with: .color(Color(red: 1, green: 0.2, blue: 0.62).opacity(0.22)))
+                c.fill(Path(ellipseIn: CGRect(x: ux - 22, y: uy - 7, width: 44, height: 14)),
+                       with: .color(Color(red: 1.0, green: 0.18, blue: 0.62)))
+                c.fill(Path(ellipseIn: CGRect(x: ux - 10, y: uy - 13, width: 20, height: 12)), with: .color(.yellow))
+                for ox in [-12, 0, 12] as [CGFloat] {
+                    c.fill(Path(ellipseIn: CGRect(x: ux + ox - 2.5, y: uy - 2.5, width: 5, height: 5)), with: .color(.cyan))
+                }
             }
         }
 
-        // Boss Mothership (wave 3, 6, 9...)
+        // Boss Mothership (wave 3, 6, 9... or live hot-reloaded inv_boss.png!)
         if game.boss.active {
-            let bCol: Color = game.boss.hitFlash > 0 ? .white : Color(red: 0.98, green: 0.18, blue: 0.42)
-            RetroSprites.drawMatrix(ctx: &c, matrix: RetroSprites.bossHull, centerX: game.boss.x, centerY: game.boss.y,
-                                    pixelSize: 4.5, color: bCol, glow: .red)
+            if let nsImg = AIBridgeController.shared.liveSpriteImage(named: "inv_boss") {
+                c.draw(Image(nsImage: nsImg), in: CGRect(x: game.boss.x - 46, y: game.boss.y - 28, width: 92, height: 56))
+            } else {
+                let bCol: Color = game.boss.hitFlash > 0 ? .white : Color(red: 0.98, green: 0.18, blue: 0.42)
+                RetroSprites.drawMatrix(ctx: &c, matrix: RetroSprites.bossHull, centerX: game.boss.x, centerY: game.boss.y,
+                                        pixelSize: 4.5, color: bCol, glow: .red)
+            }
             if game.boss.leftTurretHP > 0 {
                 RetroSprites.drawMatrix(ctx: &c, matrix: RetroSprites.dartA, centerX: game.boss.x - 42, centerY: game.boss.y + 12,
                                         pixelSize: 2.6, color: .yellow, glow: .orange)
@@ -1197,10 +1205,15 @@ struct InvadersHostView: View {
             c.fill(Path(CGRect(x: size.width / 2 - bw / 2, y: 12, width: bw * hpRatio, height: 6)), with: .color(.red))
         }
 
-        // Authentic 1978 alien formation with modern subtle bloom!
+        // Authentic 1978 alien formation (or live hot-reloaded inv_alien.png!)
+        let liveAlienImg = AIBridgeController.shared.liveSpriteImage(named: "inv_alien")
         for a in game.aliens where a.alive {
-            RetroSprites.drawMatrix(ctx: &c, matrix: a.kind.sprite(frame: game.animFrame), centerX: a.x, centerY: a.y,
-                                    pixelSize: 3.7, color: a.kind.color, glow: a.kind.color)
+            if let nsImg = liveAlienImg {
+                c.draw(Image(nsImage: nsImg), in: CGRect(x: a.x - 18, y: a.y - 14, width: 36, height: 28))
+            } else {
+                RetroSprites.drawMatrix(ctx: &c, matrix: a.kind.sprite(frame: game.animFrame), centerX: a.x, centerY: a.y,
+                                        pixelSize: 3.7, color: a.kind.color, glow: a.kind.color)
+            }
         }
 
         // Exact original Dart / Cruiser / Kamikaze shapes + 3 NEW varied enemies!
@@ -1331,9 +1344,13 @@ struct InvadersHostView: View {
             let baseShipCol = game.overdriveTimer > 0 ? Color.yellow
                 : (game.pierceTimer > 0 ? Color(red: 1, green: 0.35, blue: 1) : Color(red: 0.14, green: 0.98, blue: 0.18))
             let shipCol = AIBridgeController.shared.resolvedColor(named: AIBridgeController.shared.tuning.playerColor, time: game.animTime, fallback: baseShipCol)
-            RetroSprites.drawMatrix(ctx: &c, matrix: RetroSprites.cannon, centerX: game.playerX,
-                                    centerY: SuperInvadersEngine.height - 30, pixelSize: 4.5,
-                                    color: shipCol, glow: shipCol, tilt: game.playerTilt)
+            if let nsImg = AIBridgeController.shared.liveSpriteImage(named: "inv_player") {
+                c.draw(Image(nsImage: nsImg), in: CGRect(x: game.playerX - 24, y: SuperInvadersEngine.height - 52, width: 48, height: 40))
+            } else {
+                RetroSprites.drawMatrix(ctx: &c, matrix: RetroSprites.cannon, centerX: game.playerX,
+                                        centerY: SuperInvadersEngine.height - 30, pixelSize: 4.5,
+                                        color: shipCol, glow: shipCol, tilt: game.playerTilt)
+            }
         }
 
         // Volumetric neon lasers (live tunable color/rainbow & size!)
