@@ -51,9 +51,16 @@ enum LauncherApplications {
         guard let id = identifier ?? Bundle(url: url)?.bundleIdentifier else { return [] }
         let matches = registered(at: url, identifier: id)
         if !matches.isEmpty {
-            guard id == blender else { return matches }
-            let owners = windowOwners()
-            return matches.filter { owners.contains($0.processIdentifier) }
+            if id == blender {
+                let owners = windowOwners()
+                return matches.filter { owners.contains($0.processIdentifier) }
+            }
+            if matches.count > 1 {
+                let owners = windowOwners()
+                let withWindows = matches.filter { owners.contains($0.processIdentifier) }
+                if !withWindows.isEmpty { return withWindows }
+            }
+            return matches
         }
         // Fallback for wrapper/setup bundles (e.g. com.nousresearch.hermes.setup -> com.nousresearch.hermes)
         for suffix in [".setup", ".launcher", ".updater"] where id.hasSuffix(suffix) {

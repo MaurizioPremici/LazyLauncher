@@ -128,6 +128,19 @@ final class ApplicationWindowService {
                     return
                 }
             }
+        } else if let bundleID = Bundle(url: applicationURL)?.bundleIdentifier {
+            // When multiple instances share the same bundle (e.g. Chrome + headless/automation
+            // Chrome processes with zero windows), activate an instance that actually owns a window.
+            let registered = LauncherApplications.registered(at: applicationURL, identifier: bundleID)
+            if registered.count > 1,
+               let windows = LauncherApplications.windowSnapshot(),
+               let pid = windows.target(registered: registered.map(\.processIdentifier),
+                                        active: registered.first(where: \.isActive)?.processIdentifier,
+                                        recent: nil),
+               let app = registered.first(where: { $0.processIdentifier == pid }) {
+                show(app, url: applicationURL)
+                return
+            }
         }
         // Other apps need the normal reopen event when all windows are closed.
         let configuration = NSWorkspace.OpenConfiguration()
@@ -266,19 +279,31 @@ final class ApplicationWindowService {
                 kAXWindowsAttribute as CFString,
                 &value
             ) == .success,
-            let windows = value as? [AXUIElement],
-            let target = windows.first(where: isMinimized)
-                ?? focusedWindow(of: applicationElement)
-                ?? windows.first
+            let windows = value as? [AXUIElement]
         else {
             return
         }
 
-        AXUIElementSetAttributeValue(
-            target,
-            kAXMinimizedAttribute as CFString,
-            kCFBooleanFalse
-        )
+        let focused = focusedWindow(of: applicationElement)
+        let target: AXUIElement?
+        if let focused, !isMinimized(focused) {
+            target = focused
+        } else {
+            target = windows.first(where: { !isMinimized($0) })
+                ?? windows.first(where: isMinimized)
+                ?? windows.first
+        }
+        guard let target else {
+            return
+        }
+
+        if isMinimized(target) {
+            AXUIElementSetAttributeValue(
+                target,
+                kAXMinimizedAttribute as CFString,
+                kCFBooleanFalse
+            )
+        }
         AXUIElementPerformAction(target, kAXRaiseAction as CFString)
     }
 

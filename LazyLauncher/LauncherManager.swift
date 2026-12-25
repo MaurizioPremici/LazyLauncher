@@ -200,7 +200,9 @@ final class LauncherManager: ObservableObject {
     }
 
     func reassignLauncher(id: UUID) {
-        guard configuration.trashLauncher?.id != id, configuration.desktopLauncher?.id != id else { return }
+        guard configuration.trashLauncher?.id != id,
+              configuration.desktopLauncher?.id != id,
+              configuration.arcadeLauncher?.id != id else { return }
         guard
             let url = ApplicationPicker.chooseApplication(),
             ApplicationSelectionValidator.accepts(url),

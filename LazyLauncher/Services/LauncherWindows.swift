@@ -79,15 +79,36 @@ enum LauncherWindows {
         guard !app.isTerminated, let identifier = app.bundleIdentifier,
               canCreateWindow(for: identifier) else { return .unavailable }
         let pid = app.processIdentifier
-        guard AXIsProcessTrusted() else { return .needsPermission }
-        let opened = await Task.detached(priority: .userInitiated) {
-            pressNewWindow(pid: pid)
-        }.value
-        guard opened, !app.isTerminated else { return .unavailable }
+        var opened = false
+        if AXIsProcessTrusted() {
+            opened = await Task.detached(priority: .userInitiated) {
+                pressNewWindow(pid: pid)
+            }.value
+        }
+        if !opened && supportsTabs(identifier) {
+            opened = await Task.detached(priority: .userInitiated) {
+                chromeAppleScriptNewWindow(identifier: identifier)
+            }.value
+        }
+        if !opened {
+            return AXIsProcessTrusted() ? .unavailable : .needsPermission
+        }
+        guard !app.isTerminated else { return .unavailable }
         if app.isHidden { app.unhide() }
         NSApp.yieldActivation(to: app)
-        app.activate(options: [])
+        app.activate(options: [.activateAllWindows])
         return .opened
+    }
+
+    private static func chromeAppleScriptNewWindow(identifier: String) -> Bool {
+        let appName = chromeAppName(for: identifier)
+        let script = """
+            tell application "\(appName)"
+                make new window
+                activate
+            end tell
+            """
+        return runOSAScript(script, timeout: 3.0) != nil
     }
 
     private static func pressNewWindow(pid: pid_t) -> Bool {
@@ -208,16 +229,21 @@ enum LauncherWindows {
         return result
     }
 
-    private static func runOSAScript(_ source: String) -> String? {
+    private static func runOSAScript(_ source: String, timeout: TimeInterval = 1.0) -> String? {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
         process.arguments = ["-e", source]
         let pipe = Pipe()
         process.standardOutput = pipe
         process.standardError = Pipe()
+        let semaphore = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in semaphore.signal() }
         do {
             try process.run()
-            process.waitUntilExit()
+            if semaphore.wait(timeout: .now() + timeout) == .timedOut {
+                process.terminate()
+                return nil
+            }
             guard process.terminationStatus == 0 else { return nil }
             let data = pipe.fileHandleForReading.readDataToEndOfFile()
             return String(data: data, encoding: .utf8)
@@ -266,7 +292,7 @@ enum LauncherWindows {
                     AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
                 }
                 NSApp.yieldActivation(to: app)
-                app.activate(options: [])
+                app.activate(options: [.activateAllWindows])
                 AXUIElementSetAttributeValue(window, kAXMainAttribute as CFString, kCFBooleanTrue)
                 AXUIElementPerformAction(window, kAXRaiseAction as CFString)
             }
@@ -302,7 +328,7 @@ enum LauncherWindows {
                           attribute(kAXEnabledAttribute, on: button) as? Bool == true else { NSSound.beep(); return }
                     if app.isHidden { app.unhide() }
                     NSApp.yieldActivation(to: app)
-                    app.activate(options: [])
+                    app.activate(options: [.activateAllWindows])
                     if AXUIElementPerformAction(button, kAXPressAction as CFString) != .success { NSSound.beep() }
                 }
             }
