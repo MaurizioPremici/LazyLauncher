@@ -238,7 +238,12 @@ struct LauncherRecord: Codable, Identifiable, Equatable {
     var groupOrder: Int?
     var opacity: Double
     var effectStyle: LauncherEffectStyle
+    var displayEffects: [String: LauncherEffectStyle]?
     var effectSettings: EffectSettings?
+
+    func effectStyle(for screenID: String) -> LauncherEffectStyle {
+        displayEffects?[screenID] ?? effectStyle
+    }
 
     init(
         id: UUID = UUID(),
@@ -457,7 +462,15 @@ struct LauncherConfiguration: Codable, Equatable {
         return changed
     }
 
-    mutating func setEffect(_ style: LauncherEffectStyle, for id: UUID, scope: IconScope) {
+    mutating func setEffect(_ style: LauncherEffectStyle, for id: UUID, scope: IconScope, on screenID: String? = nil) {
+        if let screenID {
+            for i in launchers.indices where scope == .allIcons || launchers[i].id == id {
+                var perDisplay = launchers[i].displayEffects ?? [:]
+                perDisplay[screenID] = style
+                launchers[i].displayEffects = perDisplay
+            }
+            return
+        }
         // A custom effect on the first icon must not change the default for new icons.
         preferredEffect = scope == .allIcons ? style : defaultEffect
         for i in launchers.indices where scope == .allIcons || launchers[i].id == id {

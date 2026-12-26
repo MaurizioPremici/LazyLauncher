@@ -671,21 +671,19 @@ private final class LauncherIconView: NSView, NSMenuItemValidation {
         }
 
         if isRunning && applicationURL != nil {
-            if let url = applicationURL {
-                let quickWindows = LauncherWindows.quickContextWindows(for: url)
-                if !quickWindows.isEmpty {
-                    menu.addItem(.separator())
-                    let labels = LauncherWindowChoice.labels(for: quickWindows.map(\.title))
-                    for (choice, label) in zip(quickWindows, labels) {
-                        let row = item(label, #selector(focusWindow(_:)), choice.minimized ? "minus.rectangle" : "macwindow")
-                        row.representedObject = choice
-                        row.toolTip = choice.title
-                        menu.addItem(row)
-                    }
-                    menu.addItem(.separator())
+            let quickWindows = applicationURL.map { LauncherWindows.quickContextWindows(for: $0) } ?? []
+            let winTitle = quickWindows.isEmpty ? "Windows" : "Windows (\(quickWindows.count))"
+            let windowsMenu = submenu(winTitle, symbol: "rectangle.stack", in: menu)
+            if !quickWindows.isEmpty {
+                let labels = LauncherWindowChoice.labels(for: quickWindows.map(\.title))
+                for (choice, label) in zip(quickWindows, labels) {
+                    let row = item(label, #selector(focusWindow(_:)), choice.minimized ? "minus.rectangle" : "macwindow")
+                    row.representedObject = choice
+                    row.toolTip = choice.title
+                    windowsMenu.addItem(row)
                 }
+                windowsMenu.addItem(.separator())
             }
-            let windowsMenu = submenu("Windows", symbol: "rectangle.stack", in: menu)
             let showItem = item("Show Windows & Tabs", #selector(showOpenWindows), "rectangle.stack")
             showItem.toolTip = "Hold right-click on the icon for quick access"
             windowsMenu.addItem(showItem)
@@ -696,29 +694,27 @@ private final class LauncherIconView: NSView, NSMenuItemValidation {
 
         if isTrash {
             TrashCommand.shared.addItem(to: menu, for: applicationURL)
-        } else if !isDesktop {
-            addAudioMenu(to: menu)
-            menu.addItem(item("Find in Finder", #selector(findInFinder), "folder"))
-            if canQuit() {
-                menu.addItem(item("Quit \(displayName)", #selector(quitApplication), "power"))
-            }
         }
 
         menu.addItem(.separator())
 
-        // 2. Visual appearance (size, opacity, hover effects)
+        // 2. Visual appearance tucked into a dedicated submenu (keeps live preview, slims main menu)
+        let appearanceMenu = submenu("Appearance & Effects", symbol: "sparkles", in: menu)
         let appearance = NSMenuItem()
         appearance.view = AppearanceControl(size: launcherSize, opacity: launcherOpacity, effect: effectStyle,
                                             settings: settingsForEffect(effectStyle), image: imageView.image,
                                             onAdjustment: onAdjustment,
                                             onSize: onSizeChange, onOpacity: onOpacityChange,
                                             onEffect: onEffectStyleChange)
-        menu.addItem(appearance)
-
-        menu.addItem(.separator())
+        appearanceMenu.addItem(appearance)
 
         // 3. Secondary icon, bar & app options collapsed into a single submenu
         let more = submenu("Options", symbol: "ellipsis.circle", in: menu)
+        if !isTrash && !isDesktop {
+            addAudioMenu(to: more)
+            more.addItem(item("Find in Finder", #selector(findInFinder), "folder"))
+            more.addItem(.separator())
+        }
         addIconOptionsMenu(to: more)
 
         if isGrouped() || canGroup() {
@@ -752,6 +748,11 @@ private final class LauncherIconView: NSView, NSMenuItemValidation {
         more.addItem(.separator())
         more.addItem(item("Arcade Games", #selector(playArcadeGames), "gamecontroller.fill"))
         more.addItem(item("Quit betterDock", #selector(quitLazyLauncher), "power"))
+
+        if !isTrash && !isDesktop && canQuit() {
+            menu.addItem(.separator())
+            menu.addItem(item("Quit \(displayName)", #selector(quitApplication), "power"))
+        }
 
         return menu
     }

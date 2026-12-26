@@ -420,10 +420,14 @@ final class LauncherManager: ObservableObject {
         save()
     }
 
-    func setEffect(_ style: LauncherEffectStyle, for id: UUID, scope: IconScope) {
-        configuration.setEffect(style, for: id, scope: scope)
+    func setEffect(_ style: LauncherEffectStyle, for id: UUID, scope: IconScope, on screenID: String? = nil) {
+        configuration.setEffect(style, for: id, scope: scope, on: screenID)
         for (key, windows) in controllers where scope == .allIcons || key == id {
-            windows.values.forEach { $0.updateEffectStyle(style) }
+            if let screenID {
+                windows[screenID]?.updateEffectStyle(style)
+            } else {
+                windows.values.forEach { $0.updateEffectStyle(style) }
+            }
         }
         save()
     }
@@ -569,7 +573,7 @@ final class LauncherManager: ObservableObject {
             displayName: launcher.applicationName,
             size: launcher.size,
             opacity: launcher.opacity,
-            effectStyle: launcher.effectStyle,
+            effectStyle: launcher.effectStyle(for: screenID),
             settingsForEffect: { [weak self] style in
                 self?.configuration.settings(for: launcher.id, style: style) ?? HoverSettings()
             },
@@ -591,7 +595,7 @@ final class LauncherManager: ObservableObject {
             onLayout: { [weak self] in self?.arrange($0, for: launcher.id, on: screenID) },
             onOpacityChange: { [weak self] in self?.setOpacity($0, for: launcher.id, scope: $1) },
             onEffectStyleChange: { [weak self] in
-                self?.setEffect($0, for: launcher.id, scope: $1)
+                self?.setEffect($0, for: launcher.id, scope: $1, on: screenID)
             },
             canGroup: { [weak self] in self?.canGroup(launcher.id) ?? false },
             isGrouped: { [weak self] in
