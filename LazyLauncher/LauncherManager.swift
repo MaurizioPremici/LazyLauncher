@@ -368,19 +368,22 @@ final class LauncherManager: ObservableObject {
         return !LauncherApplications.running(at: launcher.applicationURL, identifier: identifier).isEmpty
     }
 
-    func setSize(_ size: LauncherSize, for id: UUID, scope: IconScope) {
+    func setSize(_ size: LauncherSize, for id: UUID, scope: IconScope, on screenID: String? = nil) {
         guard configuration.launchers.contains(where: {
-            (scope == .allIcons || $0.id == id) && $0.size != size
+            let current = screenID.map($0.size(for:)) ?? $0.size
+            return (scope == .allIcons || $0.id == id) && current != size
         }) else { return }
         persistControllerPositions(for: launchers.map(\.id))
-        configuration.resize(to: size, for: id, scope: scope, screens: visibleAreas)
+        configuration.resize(to: size, for: id, scope: scope, screens: visibleAreas, on: screenID)
         for record in launchers {
             for (display, controller) in controllers[record.id] ?? [:] {
+                if let screenID, display != screenID { continue }
                 guard let p = record.positions[display] else { continue }
-                let side = record.size.panelSide
+                let resolvedSize = record.size(for: display)
+                let side = resolvedSize.panelSide
                 let rect = NSRect(x: p.x, y: p.y, width: side, height: side)
                 if scope == .allIcons || record.id == id {
-                    controller.updateSize(record.size, frame: rect)
+                    controller.updateSize(resolvedSize, frame: rect)
                 } else if controller.frame?.origin != rect.origin {
                     controller.setOrigin(rect.origin)
                 }
@@ -405,12 +408,16 @@ final class LauncherManager: ObservableObject {
         save()
     }
 
-    func setOpacity(_ opacity: Double, for launcherID: UUID, scope: IconScope) {
+    func setOpacity(_ opacity: Double, for launcherID: UUID, scope: IconScope, on screenID: String? = nil) {
         guard launcherIndex(launcherID) != nil else { return }
-        let changed = configuration.setOpacity(opacity, for: launcherID, scope: scope)
+        let changed = configuration.setOpacity(opacity, for: launcherID, scope: scope, on: screenID)
         guard !changed.isEmpty else { return }
         for id in changed {
-            controllers[id]?.values.forEach { $0.updateOpacity(opacity) }
+            if let screenID {
+                controllers[id]?[screenID]?.updateOpacity(opacity)
+            } else {
+                controllers[id]?.values.forEach { $0.updateOpacity(opacity) }
+            }
         }
         save()
     }
@@ -571,8 +578,8 @@ final class LauncherManager: ObservableObject {
         let controller = FloatingLauncherWindowController(
             applicationURL: resolvedURL(for: launcher.id),
             displayName: launcher.applicationName,
-            size: launcher.size,
-            opacity: launcher.opacity,
+            size: launcher.size(for: screenID),
+            opacity: launcher.opacity(for: screenID),
             effectStyle: launcher.effectStyle(for: screenID),
             settingsForEffect: { [weak self] style in
                 self?.configuration.settings(for: launcher.id, style: style) ?? HoverSettings()
@@ -591,9 +598,9 @@ final class LauncherManager: ObservableObject {
             onProfileSelect: { [weak self] in self?.activateProfile(id: $0) },
             onActivate: { [weak self] in self?.activateLauncher(id: launcher.id) },
             onReassign: { [weak self] in self?.reassignLauncher(id: launcher.id) },
-            onSizeChange: { [weak self] in self?.setSize($0, for: launcher.id, scope: $1) },
+            onSizeChange: { [weak self] in self?.setSize($0, for: launcher.id, scope: $1, on: screenID) },
             onLayout: { [weak self] in self?.arrange($0, for: launcher.id, on: screenID) },
-            onOpacityChange: { [weak self] in self?.setOpacity($0, for: launcher.id, scope: $1) },
+            onOpacityChange: { [weak self] in self?.setOpacity($0, for: launcher.id, scope: $1, on: screenID) },
             onEffectStyleChange: { [weak self] in
                 self?.setEffect($0, for: launcher.id, scope: $1, on: screenID)
             },

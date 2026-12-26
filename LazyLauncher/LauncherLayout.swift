@@ -228,11 +228,23 @@ extension LauncherConfiguration {
         reflow(screens: screens, newSize: nil)
     }
 
-    mutating func resize(to size: LauncherSize, for id: UUID, scope: IconScope, screens: [String: CGRect]) {
-        if scope == .allIcons { preferredSize = size }
-        _ = reflow(screens: screens, newSize: size, selected: scope == .thisIcon ? id : nil)
+    mutating func resize(to size: LauncherSize, for id: UUID, scope: IconScope, screens: [String: CGRect], on screenID: String? = nil) {
+        let targetScreens: [String: CGRect]
+        if let screenID, let area = screens[screenID] {
+            targetScreens = [screenID: area]
+        } else {
+            if scope == .allIcons { preferredSize = size }
+            targetScreens = screens
+        }
+        _ = reflow(screens: targetScreens, newSize: size, selected: scope == .thisIcon ? id : nil)
         for i in launchers.indices where scope == .allIcons || launchers[i].id == id {
-            launchers[i].size = size
+            if let screenID {
+                var perDisplay = launchers[i].displaySizes ?? [:]
+                perDisplay[screenID] = size
+                launchers[i].displaySizes = perDisplay
+            } else {
+                launchers[i].size = size
+            }
         }
     }
 
@@ -246,11 +258,12 @@ extension LauncherConfiguration {
                     let placed = indices.filter { launchers[$0].positions[key] != nil }
                     guard let first = placed.first else { continue }
                     if let selected, !placed.contains(where: { launchers[$0].id == selected }) { continue }
-                    let size = newSize ?? launchers[first].size
+                    let size = newSize ?? launchers[first].size(for: key)
                     var frames = placed.map { index -> CGRect in
                         let record = launchers[index]
                         let p = record.positions[key]!
-                        let side = newSize == nil ? record.size.points : record.size.panelSide
+                        let recordSize = record.size(for: key)
+                        let side = newSize == nil ? recordSize.points : recordSize.panelSide
                         return CGRect(x: p.x, y: p.y, width: side, height: side)
                     }
                     let layout = LauncherLayout.direction(of: frames)

@@ -239,10 +239,20 @@ struct LauncherRecord: Codable, Identifiable, Equatable {
     var opacity: Double
     var effectStyle: LauncherEffectStyle
     var displayEffects: [String: LauncherEffectStyle]?
+    var displayOpacities: [String: Double]?
+    var displaySizes: [String: LauncherSize]?
     var effectSettings: EffectSettings?
 
     func effectStyle(for screenID: String) -> LauncherEffectStyle {
         displayEffects?[screenID] ?? effectStyle
+    }
+
+    func opacity(for screenID: String) -> Double {
+        displayOpacities?[screenID] ?? opacity
+    }
+
+    func size(for screenID: String) -> LauncherSize {
+        displaySizes?[screenID] ?? size
     }
 
     init(
@@ -451,12 +461,19 @@ struct LauncherConfiguration: Codable, Equatable {
     }
 
     @discardableResult
-    mutating func setOpacity(_ opacity: Double, for id: UUID, scope: IconScope) -> [UUID] {
+    mutating func setOpacity(_ opacity: Double, for id: UUID, scope: IconScope, on screenID: String? = nil) -> [UUID] {
         let value = LauncherRecord.clampedOpacity(opacity)
         var changed: [UUID] = []
         for i in launchers.indices where scope == .allIcons || launchers[i].id == id {
-            guard launchers[i].opacity != value else { continue }
-            launchers[i].opacity = value
+            if let screenID {
+                guard launchers[i].opacity(for: screenID) != value else { continue }
+                var perDisplay = launchers[i].displayOpacities ?? [:]
+                perDisplay[screenID] = value
+                launchers[i].displayOpacities = perDisplay
+            } else {
+                guard launchers[i].opacity != value else { continue }
+                launchers[i].opacity = value
+            }
             changed.append(launchers[i].id)
         }
         return changed
